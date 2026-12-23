@@ -102,7 +102,9 @@ class AppContainer(val app: Application) {
         offlineOnlyModeProvider = { _latestPrefs.value.offlineOnlyMode },
         activeBackendProvider = { _latestPrefs.value.backendMode.name },
         userNameProvider = { _latestPrefs.value.userName },
-        tier2EnabledProvider = { _latestPrefs.value.tier2AccessibilityEnabled }
+        tier2EnabledProvider = {
+            BuildConfig.HAS_ACCESSIBILITY_SERVICE && _latestPrefs.value.tier2AccessibilityEnabled
+        }
     )
 
     val deviceBridgeServer = DeviceToolsLoopbackServer(deviceToolsExecutor)

@@ -139,7 +139,8 @@ fun SettingsScreen(
     onOpenWakeWordsClick: () -> Unit = {},
     onOpenModelStoreClick: () -> Unit = {},
     onSetDefaultAssistantClick: (() -> Unit)? = null,
-    onOpenAccessibilitySettingsClick: (() -> Unit)? = null
+    onOpenAccessibilitySettingsClick: (() -> Unit)? = null,
+    hasAccessibilityService: Boolean = true
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -415,53 +416,98 @@ fun SettingsScreen(
 
                 SettingsDivider()
 
-                // Hands-Free Accessibility Mode (Opt-in Tier 2 + Experimental QS note)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AccessibilityNew,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Hands-Free Accessibility Mode",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface
+                // Hands-Free Accessibility Mode (Opt-in Tier 2 in handsfree edition; omitted in standard for Play Protect)
+                if (hasAccessibilityService) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AccessibilityNew,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
                         )
-                        Text(
-                            text = "Opt-in Tier 2 · Experimental Quick Settings tile for screen actions",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Hands-Free Accessibility Mode",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Opt-in Tier 2 · Experimental Quick Settings tile for screen actions",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = preferences.tier2AccessibilityEnabled,
+                            onCheckedChange = { enabled ->
+                                scope.launch { preferencesRepository.update { it.tier2AccessibilityEnabled(enabled) } }
+                            },
+                            colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary)
                         )
                     }
-                    Switch(
-                        checked = preferences.tier2AccessibilityEnabled,
-                        onCheckedChange = { enabled ->
-                            scope.launch { preferencesRepository.update { it.tier2AccessibilityEnabled(enabled) } }
+                    TextButton(
+                        onClick = {
+                            if (onOpenAccessibilitySettingsClick != null) {
+                                onOpenAccessibilitySettingsClick()
+                            } else {
+                                launchSettingsSafely(context, Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                            }
                         },
-                        colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary)
-                    )
-                }
-                TextButton(
-                    onClick = {
-                        if (onOpenAccessibilitySettingsClick != null) {
-                            onOpenAccessibilitySettingsClick()
-                        } else {
-                            launchSettingsSafely(context, Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                    ) {
+                        Text(
+                            text = "Open Android Accessibility Settings",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AccessibilityNew,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Hands-Free Automation (Optional Edition)",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Standard edition omits Accessibility permission so Google Play Protect installs cleanly. All Tier 1 app/phone controls remain enabled.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                    },
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
-                ) {
-                    Text(
-                        text = "Open Android Accessibility Settings",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    }
+                    TextButton(
+                        onClick = {
+                            runCatching {
+                                val intent = Intent(
+                                    Intent.ACTION_VIEW,
+                                    android.net.Uri.parse("https://github.com/Kanhaiyamisra/Jarvis/releases")
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                context.startActivity(intent)
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                    ) {
+                        Text(
+                            text = "View Hands-Free APK on GitHub Releases",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
 
                 SettingsDivider()

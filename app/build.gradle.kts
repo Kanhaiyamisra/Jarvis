@@ -13,11 +13,26 @@ android {
         applicationId = "io.github.kanhaiyamisra.jarvis"
         minSdk = 28
         targetSdk = 36
-        versionCode = 100
-        versionName = "1.0.0"
+        versionCode = 101
+        versionName = "1.0.1"
 
         ndk {
             abiFilters += "arm64-v8a"
+        }
+    }
+
+    flavorDimensions += "edition"
+    productFlavors {
+        create("standard") {
+            dimension = "edition"
+            isDefault = true
+            buildConfigField("boolean", "HAS_ACCESSIBILITY_SERVICE", "false")
+            buildConfigField("String", "EDITION_LABEL", "\"Standard (Play-Protect Ready)\"")
+        }
+        create("handsfree") {
+            dimension = "edition"
+            buildConfigField("boolean", "HAS_ACCESSIBILITY_SERVICE", "true")
+            buildConfigField("String", "EDITION_LABEL", "\"Hands-Free (Accessibility)\"")
         }
     }
 
@@ -32,6 +47,9 @@ android {
                 storePassword = ksPass
                 this.keyAlias = keyAlias
                 this.keyPassword = keyPass
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }

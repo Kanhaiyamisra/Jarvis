@@ -162,8 +162,10 @@ class RuntimeManager(
 
     private fun isSymlink(file: File): Boolean {
         return runCatching {
-            file.canonicalPath != file.absolutePath
-        }.getOrDefault(false)
+            java.nio.file.Files.isSymbolicLink(file.toPath())
+        }.getOrElse {
+            runCatching { file.canonicalPath != file.absolutePath }.getOrDefault(false)
+        }
     }
 
     companion object {

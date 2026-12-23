@@ -1,4 +1,4 @@
-name: Build Jarvis Android APK (v1.0.0)
+name: Build Jarvis Android APK (v1.0.1)
 
 on:
   push:
@@ -16,11 +16,11 @@ env:
   LLAMA_TAG: "b13648"
   LLAMA_COMMIT: "4ad6576f7e67ee72ca812e6619a0333302aafc8f"
   JAVA_VERSION: "21"
-  RELEASE_TAG: "v1.0.0"
+  RELEASE_TAG: "v1.0.1"
 
 jobs:
   build:
-    name: Build, Test, Audit 16KB & Package Jarvis v1.0.0 (arm64-v8a)
+    name: Build, Test, Audit 16KB & Package Jarvis v1.0.1 (arm64-v8a)
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -125,65 +125,112 @@ jobs:
       - name: Setup Gradle caching
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prepare optional CI release keystore
+      - name: Prepare CI release keystore (v1+v2+v3 signing)
         env:
           KEYSTORE_B64: ${{ secrets.JARVIS_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/jarvis-release.jks"
+            chmod 600 "$RUNNER_TEMP/jarvis-release.jks"
             echo "JARVIS_KEYSTORE_PATH=$RUNNER_TEMP/jarvis-release.jks" >> "$GITHUB_ENV"
-            echo "Using repository secret keystore for release signing."
+            echo "Using repository release keystore secret (v1+v2+v3)."
           else
-            echo "No JARVIS_KEYSTORE_BASE64 secret configured; release APK falls back to debug signing key."
+            echo "::warning::No JARVIS_KEYSTORE_BASE64 secret configured; release APKs fall back to debug signing key."
           fi
 
-      - name: Run unit tests, lint, and build Release APK
+      - name: Run unit tests, lint, and build Standard + Hands-Free Release APKs
         env:
           JARVIS_KEYSTORE_PASSWORD: ${{ secrets.JARVIS_KEYSTORE_PASSWORD }}
           JARVIS_KEY_ALIAS: ${{ secrets.JARVIS_KEY_ALIAS }}
           JARVIS_KEY_PASSWORD: ${{ secrets.JARVIS_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew --stacktrace testDebugUnitTest lintDebug assembleRelease
+          ./gradlew --stacktrace testDebugUnitTest :app:testStandardDebugUnitTest :app:lintStandardDebug assembleStandardRelease assembleHandsfreeRelease
 
-      - name: Verify final APK passes zipalign -c -P 16 -v 4 & generate SHA256SUMS
+      - name: Verify 16 KB zipalign, v1/v2/v3 signatures, Play-Protect manifest & SHA256SUMS
         run: |
-          ZIPALIGN="${ANDROID_HOME}/build-tools/36.0.0/zipalign"
-          cp app/build/outputs/apk/release/app-release.apk Jarvis-v1.0.0-arm64.apk
-          ls -lh Jarvis-v1.0.0-arm64.apk
-          "$ZIPALIGN" -c -P 16 -v 4 Jarvis-v1.0.0-arm64.apk
-          sha256sum Jarvis-v1.0.0-arm64.apk | tee SHA256SUMS.txt
+          BT="${ANDROID_HOME}/build-tools/36.0.0"
+          ZIPALIGN="${BT}/zipalign"
+          APKSIGNER="${BT}/apksigner"
+          AAPT2="${BT}/aapt2"
 
-      - name: Upload APK & runtime manifest artifacts
+          STD_APK="Jarvis-${RELEASE_TAG}-arm64.apk"
+          HF_APK="Jarvis-${RELEASE_TAG}-arm64-handsfree.apk"
+          cp app/build/outputs/apk/standard/release/app-standard-release.apk "$STD_APK"
+          cp app/build/outputs/apk/handsfree/release/app-handsfree-release.apk "$HF_APK"
+          ls -lh "$STD_APK" "$HF_APK"
+
+          echo "=== Verify 16 KB zipalign ==="
+          "$ZIPALIGN" -c -P 16 4 "$STD_APK"
+          "$ZIPALIGN" -c -P 16 4 "$HF_APK"
+
+          echo "=== Verify APK signatures (v1 + v2 + v3) ==="
+          "$APKSIGNER" verify --min-sdk-version 21 --verbose --print-certs "$STD_APK" | tee /tmp/std_sig.txt
+          "$APKSIGNER" verify --min-sdk-version 21 --verbose --print-certs "$HF_APK" | tee /tmp/hf_sig.txt
+          if [ -n "${JARVIS_KEYSTORE_PATH:-}" ]; then
+            grep -q "Verified using v1 scheme (JAR signing): true" /tmp/std_sig.txt
+            grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/std_sig.txt
+            grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" /tmp/std_sig.txt
+            ! grep -q "CN=Android Debug" /tmp/std_sig.txt
+            grep -q "Verified using v1 scheme (JAR signing): true" /tmp/hf_sig.txt
+            grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/hf_sig.txt
+            grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" /tmp/hf_sig.txt
+            ! grep -q "CN=Android Debug" /tmp/hf_sig.txt
+          fi
+
+          echo "=== Verify Standard APK omits BIND_ACCESSIBILITY_SERVICE ==="
+          if "$AAPT2" dump xmltree --file AndroidManifest.xml "$STD_APK" | grep -q "BIND_ACCESSIBILITY_SERVICE"; then
+            echo "ERROR: Standard APK must not declare BIND_ACCESSIBILITY_SERVICE!"
+            exit 1
+          fi
+          if "$AAPT2" dump badging "$STD_APK" | grep -q "provides-component:'accessibility'"; then
+            echo "ERROR: Standard APK must not provide accessibility component!"
+            exit 1
+          fi
+          echo "OK: Standard APK is Play-Protect clean (no AccessibilityService)."
+
+          echo "=== Verify Hands-Free APK includes BIND_ACCESSIBILITY_SERVICE ==="
+          "$AAPT2" dump xmltree --file AndroidManifest.xml "$HF_APK" | grep -q "BIND_ACCESSIBILITY_SERVICE"
+          echo "OK: Hands-Free APK includes optional AccessibilityService."
+
+          sha256sum "$STD_APK" "$HF_APK" | tee SHA256SUMS.txt
+
+      - name: Upload APKs & runtime manifest artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: jarvis-v1.0.0-arm64-apk
+          name: jarvis-v1.0.1-arm64-apks
           path: |
-            Jarvis-v1.0.0-arm64.apk
+            Jarvis-v1.0.1-arm64.apk
+            Jarvis-v1.0.1-arm64-handsfree.apk
             SHA256SUMS.txt
             app/src/main/assets/runtime/runtime-manifest.json
-            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-standardDebug.html
           retention-days: 30
 
-      - name: Publish v1.0.0 release on main push or v* tag
+      - name: Publish v1.0.1 release on main push or v* tag
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: "Jarvis v1.0.0 (Offline AI Agent & Voice Assistant)"
+          name: "Jarvis v1.0.1 (Play-Protect Ready Release-Signed Fix)"
           prerelease: false
           generate_release_notes: false
           body: |
-            **Jarvis v1.0.0** — *Created by Kanhaiya Mishra*
+            **Jarvis v1.0.1** — *Created by Kanhaiya Mishra*
 
-            Complete 100% free, offline-first, non-root consumer Android AI coding agent & voice assistant (`arm64-v8a`, `minSdk 28`, `targetSdk 36`, `16 KB` ELF aligned).
+            **Recommended download:** **`Jarvis-v1.0.1-arm64.apk`** (Standard, Play-Protect Ready)
 
-            - **Engine:** `ggml-org/llama.cpp` `b13648` + Arm KleidiAI `v1.32.0` (`c++_static`, `mmap`-only safety, quantized KV `q4_0`/`q8_0`, versioned 2 GiB `--cache-disk`)
-            - **Workspace:** Official unmodified `@earendil-works/pi-coding-agent@1.11.0` over Bionic Node.js `24.24.0-1` LTS, BusyBox `1.38.0-1`, ripgrep `16.0.0`, Git `2.98.0` + HTTPS, Free Keyless Web Search (`DDG → SearXNG → Direct APIs` + Readability/Turndown + SSRF guard)
-            - **Model Store:** PocketPal-style HF GGUF search, resumable Range downloads, auto-`mmproj`, SAF `.gguf` import, **Unlimited Numeric Context Input Box**, detailed Vision settings, encrypted Cloud API key support
-            - **Assistant & Voice:** `VoiceInteractionService` (`ROLE_ASSISTANT`), Gemini-style bottom overlay, 3-phrase Sherpa-ONNX KWS (`"Hey Jarvis"`, `"Okay Jarvis"`, optional `"Jarvis"` default OFF), strict 0 MB idle LLM residency, Tier 1 always-on + opt-in Tier 2 Accessibility automation, built-in offline STT/TTS + optional Whisper/Piper/Kokoro packs
-            - **CI Gate:** 27/27 `.so` files verified `p_align >= 0x4000`, complete `DT_NEEDED` closure, `zipalign -c -P 16 -v 4` verified
+            ### What's Fixed in `v1.0.1`
+            - **Fixed "App not installed" after Play Protect (especially in India):** The default **`Jarvis-v1.0.1-arm64.apk`** removes `BIND_ACCESSIBILITY_SERVICE`, which triggers Google Play Protect **Enhanced Fraud Protection** automatic blocks on internet-sideloaded APKs in India and select regions.
+            - **Proper Release Signing (`v1 + v2 + v3`):** Signed with a permanent non-debug RSA-2048 release certificate (`CN=Jarvis Open Source, O=Kanhaiya Mishra, C=IN`) using APK Signature Schemes **v1 + v2 + v3** (replacing `v1.0.0`'s `Android Debug` v2-only key) for maximum Android/HyperOS compatibility and seamless future in-place updates.
+            - **Runtime Symlink Reliability:** Updated `RuntimeManager.isSymlink()` to use `Files.isSymbolicLink()` so `libnode.so` / `libbusybox.so` / `libgit.so` / `librg.so` shims stay valid across Android `/data/user/0` paths and app updates.
+            - **Optional Edition:** `Jarvis-v1.0.1-arm64-handsfree.apk` retains optional Tier 2 `AccessibilityService` automation for power users (may require disabling Play Protect scanning temporarily or installing via `adb`).
+
+            ### Requirements & Install Tip
+            - `arm64-v8a`, Android 9–16 (`minSdk 28`, `targetSdk 36`), `16 KB` ELF aligned.
+            - Keep at least **~1 GB free internal storage** during install (`~131 MB` APK + `~161 MB` extracted native libs + ART/Pi extraction).
           files: |
-            Jarvis-v1.0.0-arm64.apk
+            Jarvis-v1.0.1-arm64.apk
+            Jarvis-v1.0.1-arm64-handsfree.apk
             SHA256SUMS.txt
             app/src/main/assets/runtime/runtime-manifest.json

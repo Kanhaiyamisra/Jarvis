@@ -372,7 +372,8 @@ class MainActivity : ComponentActivity() {
                             installedVoicePacks = installedVoicePacks,
                             onBackClick = { navController.popBackStack() },
                             onOpenWakeWordsClick = { navController.navigate("wake_words") },
-                            onOpenModelStoreClick = { navController.navigate("store/voice") }
+                            onOpenModelStoreClick = { navController.navigate("store/voice") },
+                            hasAccessibilityService = BuildConfig.HAS_ACCESSIBILITY_SERVICE
                         )
                     }
 
