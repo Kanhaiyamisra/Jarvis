@@ -20,7 +20,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "JarvisAndroid"
+rootProject.name = "Jarvis"
 include(":app")
 include(":core-hardware")
 include(":core-engine")

@@ -27,6 +27,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Free runner disk space (preserve Android SDK, Java, CMake, Node, Python)
+        run: |
+          echo "=== Disk before cleanup ==="
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          sudo docker image prune --all --force || true
+          echo "=== Disk after cleanup ==="
+          df -h /
+
       - name: Install build dependencies (patchelf, cmake, ninja)
         run: |
           sudo apt-get update -qq
@@ -63,7 +72,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: app/src/main/jniLibs/arm64-v8a/libllama-server.so
-          key: llama-server-arm64-${{ env.LLAMA_COMMIT }}-${{ env.NDK_VERSION }}-kleidiai-v1
+          key: llama-server-arm64-${{ env.LLAMA_COMMIT }}-${{ env.NDK_VERSION }}-kleidiai-v2-stripped
 
       - name: Build hardware-optimized libllama-server.so (NDK r28+, KleidiAI, 16KB)
         if: steps.cache-llama.outputs.cache-hit != 'true'
@@ -72,6 +81,8 @@ jobs:
         run: |
           chmod +x scripts/build-llama-android.sh
           ./scripts/build-llama-android.sh
+          rm -rf .llama-build
+          df -h /
 
       - name: Cache Termux runtime .deb downloads
         uses: actions/cache@v4
@@ -83,6 +94,7 @@ jobs:
         run: |
           chmod +x scripts/fetch-or-build-runtime.sh scripts/verify-16kb-alignment.sh
           ./scripts/fetch-or-build-runtime.sh
+          rm -rf .runtime-cache/extract
 
       - name: Audit EVERY .so for 16 KB alignment, RUNPATH & DT_NEEDED closure
         env:
@@ -115,12 +127,13 @@ jobs:
           chmod +x gradlew
           ./gradlew --stacktrace testDebugUnitTest lintDebug assembleDebug assembleRelease
 
-      - name: Verify final APKs pass zipalign -c -P 16 -v 4
+      - name: Verify final APKs pass zipalign -c -P 16 -v 4 & generate SHA256SUMS
         run: |
           ZIPALIGN="${ANDROID_HOME}/build-tools/36.0.0/zipalign"
           ls -lh app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release.apk
           "$ZIPALIGN" -c -P 16 -v 4 app/build/outputs/apk/debug/app-debug.apk
           "$ZIPALIGN" -c -P 16 -v 4 app/build/outputs/apk/release/app-release.apk
+          sha256sum app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/debug/app-debug.apk | tee SHA256SUMS.txt
 
       - name: Upload APK & runtime manifest artifacts
         uses: actions/upload-artifact@v4
@@ -129,6 +142,7 @@ jobs:
           path: |
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/apk/release/app-release.apk
+            SHA256SUMS.txt
             app/src/main/assets/runtime/runtime-manifest.json
             app/build/reports/lint-results-debug.html
           retention-days: 30
@@ -153,4 +167,5 @@ jobs:
           files: |
             app/build/outputs/apk/release/app-release.apk
             app/build/outputs/apk/debug/app-debug.apk
+            SHA256SUMS.txt
             app/src/main/assets/runtime/runtime-manifest.json

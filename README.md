@@ -1,6 +1,6 @@
 # Jarvis for Android
 
-**Created by Kanhaiya Mishra** · 100% free, offline-first, non-root consumer AI coding agent & voice assistant for Android.
+**Created by Kanhaiya Mishra** · Repository: [`Kanhaiyamisra/Jarvis`](https://github.com/Kanhaiyamisra/Jarvis) · 100% free, offline-first, non-root consumer AI coding agent & voice assistant for Android.
 
 Jarvis unifies two seamless local experiences in a normal APK (zero root, zero Shizuku, zero external Termux):
 
