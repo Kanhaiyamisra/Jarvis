@@ -1,0 +1,156 @@
+name: Build Jarvis Android APK
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  NDK_VERSION: "28.2.13676358"
+  LLAMA_TAG: "b13648"
+  LLAMA_COMMIT: "4ad6576f7e67ee72ca812e6619a0333302aafc8f"
+  JAVA_VERSION: "21"
+
+jobs:
+  build:
+    name: Build, Audit 16KB & Package APK (arm64-v8a)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies (patchelf, cmake, ninja)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq patchelf cmake ninja-build curl jq dpkg-deb python3
+
+      - name: Set up JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Set up Android SDK & NDK r28+
+        uses: android-actions/setup-android@v3
+
+      - name: Cache Android NDK r28+
+        id: cache-ndk
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.ANDROID_HOME }}/ndk/${{ env.NDK_VERSION }}
+          key: ndk-${{ runner.os }}-${{ env.NDK_VERSION }}
+
+      - name: Install NDK r28+ & build-tools 36.0.0
+        if: steps.cache-ndk.outputs.cache-hit != 'true'
+        run: |
+          yes | sdkmanager "ndk;${{ env.NDK_VERSION }}" "platforms;android-36" "build-tools;36.0.0" >/dev/null
+
+      - name: Ensure platform 36 & build-tools 36.0.0 installed
+        if: steps.cache-ndk.outputs.cache-hit == 'true'
+        run: |
+          yes | sdkmanager "platforms;android-36" "build-tools;36.0.0" >/dev/null
+
+      - name: Cache llama.cpp arm64 build artifact
+        id: cache-llama
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/jniLibs/arm64-v8a/libllama-server.so
+          key: llama-server-arm64-${{ env.LLAMA_COMMIT }}-${{ env.NDK_VERSION }}-kleidiai-v1
+
+      - name: Build hardware-optimized libllama-server.so (NDK r28+, KleidiAI, 16KB)
+        if: steps.cache-llama.outputs.cache-hit != 'true'
+        env:
+          ANDROID_NDK: ${{ env.ANDROID_HOME }}/ndk/${{ env.NDK_VERSION }}
+        run: |
+          chmod +x scripts/build-llama-android.sh
+          ./scripts/build-llama-android.sh
+
+      - name: Cache Termux runtime .deb downloads
+        uses: actions/cache@v4
+        with:
+          path: .runtime-cache/debs
+          key: termux-runtime-debs-${{ hashFiles('scripts/fetch-or-build-runtime.sh') }}
+
+      - name: Fetch & patch Bionic Node 24 LTS + CLI jniLibs
+        run: |
+          chmod +x scripts/fetch-or-build-runtime.sh scripts/verify-16kb-alignment.sh
+          ./scripts/fetch-or-build-runtime.sh
+
+      - name: Audit EVERY .so for 16 KB alignment, RUNPATH & DT_NEEDED closure
+        env:
+          ANDROID_NDK: ${{ env.ANDROID_HOME }}/ndk/${{ env.NDK_VERSION }}
+        run: |
+          export PATH="${ANDROID_NDK}/toolchains/llvm/prebuilt/linux-x86_64/bin:${PATH}"
+          ./scripts/verify-16kb-alignment.sh
+
+      - name: Setup Gradle caching
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare optional CI release keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.JARVIS_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/jarvis-release.jks"
+            echo "JARVIS_KEYSTORE_PATH=$RUNNER_TEMP/jarvis-release.jks" >> "$GITHUB_ENV"
+            echo "Using repository secret keystore for release signing."
+          else
+            echo "No JARVIS_KEYSTORE_BASE64 secret configured; release APK falls back to debug keystore (CI phase-1 preview)."
+          fi
+
+      - name: Run unit tests, lint, and build Debug + Release APKs
+        env:
+          JARVIS_KEYSTORE_PASSWORD: ${{ secrets.JARVIS_KEYSTORE_PASSWORD }}
+          JARVIS_KEY_ALIAS: ${{ secrets.JARVIS_KEY_ALIAS }}
+          JARVIS_KEY_PASSWORD: ${{ secrets.JARVIS_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --stacktrace testDebugUnitTest lintDebug assembleDebug assembleRelease
+
+      - name: Verify final APKs pass zipalign -c -P 16 -v 4
+        run: |
+          ZIPALIGN="${ANDROID_HOME}/build-tools/36.0.0/zipalign"
+          ls -lh app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release.apk
+          "$ZIPALIGN" -c -P 16 -v 4 app/build/outputs/apk/debug/app-debug.apk
+          "$ZIPALIGN" -c -P 16 -v 4 app/build/outputs/apk/release/app-release.apk
+
+      - name: Upload APK & runtime manifest artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-phase1-arm64-apks
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/release/app-release.apk
+            app/src/main/assets/runtime/runtime-manifest.json
+            app/build/reports/lint-results-debug.html
+          retention-days: 30
+
+      - name: Publish v0.1.0-phase1 pre-release on main push
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.0-phase1
+          name: "Jarvis v0.1.0-phase1 (Diagnostic & Engine Shell)"
+          prerelease: true
+          generate_release_notes: false
+          body: |
+            **Jarvis** — *Created by Kanhaiya Mishra*
+
+            Phase 1 Foundation & Hardware-Optimized Engine Verification APK (`arm64-v8a`, `minSdk 28`, `targetSdk 36`, `16 KB` ELF aligned).
+
+            - **Engine:** `ggml-org/llama.cpp` `b13648` + Arm KleidiAI `v1.32.0` (`c++_static`, `mmap`-only safety, quantized KV, `--cache-disk`)
+            - **Runtime:** Bionic Node.js `24.24.0-1` LTS (`libnode.so`), BusyBox `1.38.0-1`, ripgrep `16.0.0`, Git `2.98.0` + HTTPS helper, Mozilla CA bundle
+            - **CI Gate:** Every `.so` verified `p_align >= 0x4000` + complete `DT_NEEDED` closure + `zipalign -c -P 16 -v 4`
+            - **Note:** Phase 1 is a minimal Diagnostic Shell. Full Model Store, Pi Workspace, Device Automation, and Wake-Word Overlay land in Phases 2–5.
+          files: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/apk/debug/app-debug.apk
+            app/src/main/assets/runtime/runtime-manifest.json

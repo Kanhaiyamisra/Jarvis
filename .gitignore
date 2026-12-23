@@ -1,0 +1,25 @@
+# Gradle / Android build artifacts
+*.iml
+.gradle/
+build/
+**/build/
+local.properties
+.idea/
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.keystore
+*.jks
+!gradle/wrapper/gradle-wrapper.jar
+
+# Generated native runtime binaries (fetched/built reproducibly in scripts & CI)
+app/src/main/jniLibs/arm64-v8a/*.so
+app/src/main/assets/runtime/cacert.pem
+app/src/main/assets/runtime/runtime-manifest.json
+.runtime-cache/
+.llama-build/
