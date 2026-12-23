@@ -77,12 +77,14 @@ SERVER_BIN="$(find "$BUILD_DIR" -type f -name "llama-server" | head -n 1)"
   exit 1
 }
 
-STRIP_BIN="$(find "${ANDROID_NDK}/toolchains/llvm/prebuilt" -type f -name "llvm-strip" | head -n 1 || true)"
+STRIP_BIN="$(find "${ANDROID_NDK}/toolchains/llvm/prebuilt" -name "llvm-strip" 2>/dev/null | head -n 1 || true)"
+[[ -n "$STRIP_BIN" && -x "$STRIP_BIN" ]] || {
+  echo "ERROR: llvm-strip not found under ${ANDROID_NDK}/toolchains/llvm/prebuilt" >&2
+  exit 1
+}
 cp -f "$SERVER_BIN" "${OUT_LIB_DIR}/libllama-server.so"
-if [[ -n "$STRIP_BIN" ]]; then
-  "$STRIP_BIN" --strip-unneeded "${OUT_LIB_DIR}/libllama-server.so"
-fi
+"$STRIP_BIN" --strip-all "${OUT_LIB_DIR}/libllama-server.so"
 chmod 0755 "${OUT_LIB_DIR}/libllama-server.so"
 
 ls -lh "${OUT_LIB_DIR}/libllama-server.so"
-echo "==> Built libllama-server.so successfully (static c++_static, KleidiAI, 16 KB aligned flags)"
+echo "==> Built & stripped libllama-server.so successfully (static c++_static, KleidiAI, 16 KB aligned)"

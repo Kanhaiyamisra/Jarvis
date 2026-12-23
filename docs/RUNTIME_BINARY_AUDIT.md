@@ -65,15 +65,19 @@ All binaries originate from Termux `aarch64` stable repository (`packages-cf.ter
 | `libngtcp2.so` | 0.34 MB | `0x4000` (OK) | `libngtcp2.so` | *(system only)* |
 | `libcares.so` | 0.25 MB | `0x4000` (OK) | `libcares.so` | *(system only)* |
 | `libandroid-selinux.so` | 0.19 MB | `0x4000` (OK) | `libandroid-selinux.so` | `libpcre2-8` |
+| `libllama-server.so` | **16.33 MB** *(8.61 MB compressed; stripped from 224.97 MB DWARF)* | `0x4000` (OK) | — | *(system only: `libm`, `libdl`, `libc`)* |
 | `libnghttp2.so` | 0.16 MB | `0x4000` (OK) | `libnghttp2.so` | *(system only)* |
 | `libnghttp3.so` | 0.16 MB | `0x4000` (OK) | `libnghttp3.so` | *(system only)* |
 | `libngtcp2_crypto_ossl.so` | 0.13 MB | `0x4000` (OK) | `libngtcp2_crypto_ossl.so` | `libngtcp2`, `libssl_4`, `libcrypto_4` |
 | `libz_t.so` | 0.13 MB | `0x4000` (OK) | `libz_t.so` | *(system only)* |
 | `libbusybox.so` | 0.06 MB | `0x4000` (OK) | — | `libbusybox_core` |
 
-- **Total uncompressed:** `119.24 MB` across 25 files (`libnode.so` + ICU accounts for ~93.6 MB)
-- **Estimated compressed APK contribution (excl. `libllama-server.so`):** **`39.82 MB`** (with `useLegacyPackaging = true` + `android:extractNativeLibs="true"`)
-- **Automated Gate (`scripts/verify-16kb-alignment.sh`):** **PASS** (25/25 `p_align=0x4000`, 0 missing `DT_NEEDED`, 0 Termux `RUNPATH`s, 0 versioned filenames).
+- **Total uncompressed (`jniLibs/arm64-v8a`):** `135.56 MB` across **26 files** (plus Compose's `libandroidx.graphics.path.so`, also verified `p_align=0x4000`)
+- **Verified `app-release.apk` (`isMinifyEnabled = false`):** `92.03 MB` (`93 MB` on disk)
+  - Compressed native libs: `~48 MB` (`libnode.so` `14.48 MB`, `libicudata_79.so` `12.23 MB`, `libllama-server.so` `8.61 MB`, others `~12.7 MB`)
+  - Unminified `classes*.dex`: `~42.97 MB` (stored uncompressed; enabling R8 in Phase 6 will shrink APK to ~50–55 MB)
+- **Automated Gate (`scripts/verify-16kb-alignment.sh` with NDK r28 `llvm-readelf`):** **PASS** (26/26 `p_align=0x4000`, 0 missing `DT_NEEDED`, 0 Termux `RUNPATH`s, 0 versioned filenames)
+- **APK Zip Alignment (`build-tools 36.0.0`, `zipalign -c -P 16 -v 4`):** **Verification successful** (both `app-debug.apk` and `app-release.apk` verified locally)
 
 ---
 
