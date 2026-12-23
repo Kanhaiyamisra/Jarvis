@@ -53,8 +53,15 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
 
-      - name: Set up Android SDK & NDK r28+
-        uses: android-actions/setup-android@v3
+      - name: Configure pre-installed Android SDK & accept licenses
+        run: |
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "$GITHUB_ENV"
+          SDKMANAGER="$(find "${SDK_DIR}/cmdline-tools" -name sdkmanager | sort -V | tail -n 1)"
+          echo "SDKMANAGER=${SDKMANAGER}" >> "$GITHUB_ENV"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
 
       - name: Cache Android NDK r28+
         id: cache-ndk
@@ -66,12 +73,12 @@ jobs:
       - name: Install NDK r28+ & build-tools 36.0.0
         if: steps.cache-ndk.outputs.cache-hit != 'true'
         run: |
-          yes | sdkmanager "ndk;${{ env.NDK_VERSION }}" "platforms;android-36" "build-tools;36.0.0" >/dev/null
+          yes | "$SDKMANAGER" "ndk;${{ env.NDK_VERSION }}" "platforms;android-36" "build-tools;36.0.0" >/dev/null
 
       - name: Ensure platform 36 & build-tools 36.0.0 installed
         if: steps.cache-ndk.outputs.cache-hit == 'true'
         run: |
-          yes | sdkmanager "platforms;android-36" "build-tools;36.0.0" >/dev/null
+          yes | "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" >/dev/null
 
       - name: Cache llama.cpp arm64 build artifact
         id: cache-llama
