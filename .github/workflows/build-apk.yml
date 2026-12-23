@@ -1,4 +1,4 @@
-name: Build Jarvis Android APK
+name: Build Jarvis Android APK (v1.0.0)
 
 on:
   push:
@@ -16,10 +16,11 @@ env:
   LLAMA_TAG: "b13648"
   LLAMA_COMMIT: "4ad6576f7e67ee72ca812e6619a0333302aafc8f"
   JAVA_VERSION: "21"
+  RELEASE_TAG: "v1.0.0"
 
 jobs:
   build:
-    name: Build, Audit 16KB & Package APK (arm64-v8a)
+    name: Build, Test, Audit 16KB & Package Jarvis v1.0.0 (arm64-v8a)
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -39,7 +40,12 @@ jobs:
       - name: Install build dependencies (patchelf, cmake, ninja)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq patchelf cmake ninja-build curl jq dpkg-deb python3
+          sudo apt-get install -y -qq patchelf cmake ninja-build curl jq dpkg-deb python3 unzip bzip2
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
 
       - name: Set up JDK ${{ env.JAVA_VERSION }}
         uses: actions/setup-java@v4
@@ -92,11 +98,17 @@ jobs:
 
       - name: Fetch & patch Bionic Node 24 LTS + CLI jniLibs
         run: |
-          chmod +x scripts/fetch-or-build-runtime.sh scripts/verify-16kb-alignment.sh
+          chmod +x scripts/fetch-or-build-runtime.sh scripts/fetch-assistant-and-pi.sh scripts/verify-16kb-alignment.sh
           ./scripts/fetch-or-build-runtime.sh
           rm -rf .runtime-cache/extract
 
-      - name: Audit EVERY .so for 16 KB alignment, RUNPATH & DT_NEEDED closure
+      - name: Fetch sherpa-onnx v2.0.4 + INT8 KWS + bundle unmodified Pi 1.11.0
+        run: |
+          ./scripts/fetch-assistant-and-pi.sh
+          NODE_PATH=.runtime-cache/v1/pi_pkg/node_modules node --test feature-workspace/tests/extensions.test.mjs
+          rm -rf .runtime-cache/v1/sherpa_aar .runtime-cache/v1/kws .runtime-cache/v1/pi_pkg
+
+      - name: Audit EVERY .so (27/27) for 16 KB alignment, RUNPATH & DT_NEEDED closure
         env:
           ANDROID_NDK: ${{ env.ANDROID_HOME }}/ndk/${{ env.NDK_VERSION }}
         run: |
@@ -115,57 +127,56 @@ jobs:
             echo "JARVIS_KEYSTORE_PATH=$RUNNER_TEMP/jarvis-release.jks" >> "$GITHUB_ENV"
             echo "Using repository secret keystore for release signing."
           else
-            echo "No JARVIS_KEYSTORE_BASE64 secret configured; release APK falls back to debug keystore (CI phase-1 preview)."
+            echo "No JARVIS_KEYSTORE_BASE64 secret configured; release APK falls back to debug signing key."
           fi
 
-      - name: Run unit tests, lint, and build Debug + Release APKs
+      - name: Run unit tests, lint, and build Release APK
         env:
           JARVIS_KEYSTORE_PASSWORD: ${{ secrets.JARVIS_KEYSTORE_PASSWORD }}
           JARVIS_KEY_ALIAS: ${{ secrets.JARVIS_KEY_ALIAS }}
           JARVIS_KEY_PASSWORD: ${{ secrets.JARVIS_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew --stacktrace testDebugUnitTest lintDebug assembleDebug assembleRelease
+          ./gradlew --stacktrace testDebugUnitTest lintDebug assembleRelease
 
-      - name: Verify final APKs pass zipalign -c -P 16 -v 4 & generate SHA256SUMS
+      - name: Verify final APK passes zipalign -c -P 16 -v 4 & generate SHA256SUMS
         run: |
           ZIPALIGN="${ANDROID_HOME}/build-tools/36.0.0/zipalign"
-          ls -lh app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release.apk
-          "$ZIPALIGN" -c -P 16 -v 4 app/build/outputs/apk/debug/app-debug.apk
-          "$ZIPALIGN" -c -P 16 -v 4 app/build/outputs/apk/release/app-release.apk
-          sha256sum app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/debug/app-debug.apk | tee SHA256SUMS.txt
+          cp app/build/outputs/apk/release/app-release.apk Jarvis-v1.0.0-arm64.apk
+          ls -lh Jarvis-v1.0.0-arm64.apk
+          "$ZIPALIGN" -c -P 16 -v 4 Jarvis-v1.0.0-arm64.apk
+          sha256sum Jarvis-v1.0.0-arm64.apk | tee SHA256SUMS.txt
 
       - name: Upload APK & runtime manifest artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: jarvis-phase1-arm64-apks
+          name: jarvis-v1.0.0-arm64-apk
           path: |
-            app/build/outputs/apk/debug/app-debug.apk
-            app/build/outputs/apk/release/app-release.apk
+            Jarvis-v1.0.0-arm64.apk
             SHA256SUMS.txt
             app/src/main/assets/runtime/runtime-manifest.json
             app/build/reports/lint-results-debug.html
           retention-days: 30
 
-      - name: Publish v0.1.0-phase1 pre-release on main push
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      - name: Publish v1.0.0 release on main push or v* tag
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.0-phase1
-          name: "Jarvis v0.1.0-phase1 (Diagnostic & Engine Shell)"
-          prerelease: true
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: "Jarvis v1.0.0 (Offline AI Agent & Voice Assistant)"
+          prerelease: false
           generate_release_notes: false
           body: |
-            **Jarvis** — *Created by Kanhaiya Mishra*
+            **Jarvis v1.0.0** — *Created by Kanhaiya Mishra*
 
-            Phase 1 Foundation & Hardware-Optimized Engine Verification APK (`arm64-v8a`, `minSdk 28`, `targetSdk 36`, `16 KB` ELF aligned).
+            Complete 100% free, offline-first, non-root consumer Android AI coding agent & voice assistant (`arm64-v8a`, `minSdk 28`, `targetSdk 36`, `16 KB` ELF aligned).
 
-            - **Engine:** `ggml-org/llama.cpp` `b13648` + Arm KleidiAI `v1.32.0` (`c++_static`, `mmap`-only safety, quantized KV, `--cache-disk`)
-            - **Runtime:** Bionic Node.js `24.24.0-1` LTS (`libnode.so`), BusyBox `1.38.0-1`, ripgrep `16.0.0`, Git `2.98.0` + HTTPS helper, Mozilla CA bundle
-            - **CI Gate:** Every `.so` verified `p_align >= 0x4000` + complete `DT_NEEDED` closure + `zipalign -c -P 16 -v 4`
-            - **Note:** Phase 1 is a minimal Diagnostic Shell. Full Model Store, Pi Workspace, Device Automation, and Wake-Word Overlay land in Phases 2–5.
+            - **Engine:** `ggml-org/llama.cpp` `b13648` + Arm KleidiAI `v1.32.0` (`c++_static`, `mmap`-only safety, quantized KV `q4_0`/`q8_0`, versioned 2 GiB `--cache-disk`)
+            - **Workspace:** Official unmodified `@earendil-works/pi-coding-agent@1.11.0` over Bionic Node.js `24.24.0-1` LTS, BusyBox `1.38.0-1`, ripgrep `16.0.0`, Git `2.98.0` + HTTPS, Free Keyless Web Search (`DDG → SearXNG → Direct APIs` + Readability/Turndown + SSRF guard)
+            - **Model Store:** PocketPal-style HF GGUF search, resumable Range downloads, auto-`mmproj`, SAF `.gguf` import, **Unlimited Numeric Context Input Box**, detailed Vision settings, encrypted Cloud API key support
+            - **Assistant & Voice:** `VoiceInteractionService` (`ROLE_ASSISTANT`), Gemini-style bottom overlay, 3-phrase Sherpa-ONNX KWS (`"Hey Jarvis"`, `"Okay Jarvis"`, optional `"Jarvis"` default OFF), strict 0 MB idle LLM residency, Tier 1 always-on + opt-in Tier 2 Accessibility automation, built-in offline STT/TTS + optional Whisper/Piper/Kokoro packs
+            - **CI Gate:** 27/27 `.so` files verified `p_align >= 0x4000`, complete `DT_NEEDED` closure, `zipalign -c -P 16 -v 4` verified
           files: |
-            app/build/outputs/apk/release/app-release.apk
-            app/build/outputs/apk/debug/app-debug.apk
+            Jarvis-v1.0.0-arm64.apk
             SHA256SUMS.txt
             app/src/main/assets/runtime/runtime-manifest.json

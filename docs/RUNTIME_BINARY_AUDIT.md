@@ -66,18 +66,20 @@ All binaries originate from Termux `aarch64` stable repository (`packages-cf.ter
 | `libcares.so` | 0.25 MB | `0x4000` (OK) | `libcares.so` | *(system only)* |
 | `libandroid-selinux.so` | 0.19 MB | `0x4000` (OK) | `libandroid-selinux.so` | `libpcre2-8` |
 | `libllama-server.so` | **16.33 MB** *(8.61 MB compressed; stripped from 224.97 MB DWARF)* | `0x4000` (OK) | — | *(system only: `libm`, `libdl`, `libc`)* |
+| `libsherpa-onnx-jni.so` | **25.30 MB** *(v2.0.4 static-linked ONNXRuntime)* | `0x4000` (OK) | `libsherpa-onnx-jni.so` | *(system only: `libandroid`, `liblog`, `libm`, `libdl`, `libc`)* |
 | `libnghttp2.so` | 0.16 MB | `0x4000` (OK) | `libnghttp2.so` | *(system only)* |
 | `libnghttp3.so` | 0.16 MB | `0x4000` (OK) | `libnghttp3.so` | *(system only)* |
 | `libngtcp2_crypto_ossl.so` | 0.13 MB | `0x4000` (OK) | `libngtcp2_crypto_ossl.so` | `libngtcp2`, `libssl_4`, `libcrypto_4` |
 | `libz_t.so` | 0.13 MB | `0x4000` (OK) | `libz_t.so` | *(system only)* |
 | `libbusybox.so` | 0.06 MB | `0x4000` (OK) | — | `libbusybox_core` |
 
-- **Total uncompressed (`jniLibs/arm64-v8a`):** `135.56 MB` across **26 files** (plus Compose's `libandroidx.graphics.path.so`, also verified `p_align=0x4000`)
-- **Verified `app-release.apk` (`isMinifyEnabled = false`):** `92.03 MB` (`93 MB` on disk)
-  - Compressed native libs: `~48 MB` (`libnode.so` `14.48 MB`, `libicudata_79.so` `12.23 MB`, `libllama-server.so` `8.61 MB`, others `~12.7 MB`)
-  - Unminified `classes*.dex`: `~42.97 MB` (stored uncompressed; enabling R8 in Phase 6 will shrink APK to ~50–55 MB)
-- **Automated Gate (`scripts/verify-16kb-alignment.sh` with NDK r28 `llvm-readelf`):** **PASS** (26/26 `p_align=0x4000`, 0 missing `DT_NEEDED`, 0 Termux `RUNPATH`s, 0 versioned filenames)
-- **APK Zip Alignment (`build-tools 36.0.0`, `zipalign -c -P 16 -v 4`):** **Verification successful** (both `app-debug.apk` and `app-release.apk` verified locally)
+- **Total uncompressed (`jniLibs/arm64-v8a`):** `160.86 MB` across **27 files** (plus Compose's `libandroidx.graphics.path.so`, also verified `p_align=0x4000`)
+- **Automated Gate (`scripts/verify-16kb-alignment.sh` with NDK r28 `llvm-readelf`):** **PASS** (27/27 `p_align=0x4000`, 0 missing `DT_NEEDED`, 0 Termux `RUNPATH`s, 0 versioned filenames)
+- **Bundled Non-ELF Assets (reproducible via `scripts/fetch-assistant-and-pi.sh`):**
+  - Unmodified `@earendil-works/pi-coding-agent@1.11.0` + `linkedom` + `@mozilla/readability` + `turndown` + `turndown-plugin-gfm` (`assets/pi-bundle/pi-agent.tar.gz`, `~19 MB`)
+  - Sherpa-ONNX Gigaspeech 3.3M INT8 KWS model (`assets/kws/`, `~5.3 MB`)
+  - Mozilla CA bundle (`assets/runtime/cacert.pem`)
+- **APK Zip Alignment (`build-tools 36.0.0`, `zipalign -c -P 16 -v 4`):** **Verification successful** on final `Jarvis-v1.0.0-arm64.apk`
 
 ---
 

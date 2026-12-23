@@ -1,4 +1,4 @@
-package io.github.kanhaiyamisra.jarvis.ui.theme
+package io.github.kanhaiyamisra.jarvis.common.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -13,14 +13,21 @@ enum class ThemeMode(val label: String) {
     DARK("Dark")
 }
 
-private val JarvisTealLight = Color(0xFF0D9488)
-private val JarvisTealDark = Color(0xFF14B8A6)
-private val JarvisIndigo = Color(0xFF6366F1)
+object JarvisColors {
+    val TealLight = Color(0xFF0D9488)
+    val TealDark = Color(0xFF14B8A6)
+    val Indigo = Color(0xFF6366F1)
+    val Emerald = Color(0xFF10B981)
+    val Amber = Color(0xFFF59E0B)
+    val Red = Color(0xFFEF4444)
+    val DiffAddBg = Color(0xFF132A20)
+    val DiffDelBg = Color(0xFF2D161A)
+}
 
 private val LightColors = lightColorScheme(
-    primary = JarvisTealLight,
+    primary = JarvisColors.TealLight,
     onPrimary = Color.White,
-    secondary = JarvisIndigo,
+    secondary = JarvisColors.Indigo,
     onSecondary = Color.White,
     background = Color(0xFFF8F9FB),
     onBackground = Color(0xFF111827),
@@ -34,9 +41,9 @@ private val LightColors = lightColorScheme(
 )
 
 private val DarkColors = darkColorScheme(
-    primary = JarvisTealDark,
+    primary = JarvisColors.TealDark,
     onPrimary = Color(0xFF052E2B),
-    secondary = JarvisIndigo,
+    secondary = JarvisColors.Indigo,
     onSecondary = Color.White,
     background = Color(0xFF121418),
     onBackground = Color(0xFFF3F4F6),

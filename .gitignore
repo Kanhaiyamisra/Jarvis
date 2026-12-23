@@ -21,5 +21,8 @@ captures/
 app/src/main/jniLibs/arm64-v8a/*.so
 app/src/main/assets/runtime/cacert.pem
 app/src/main/assets/runtime/runtime-manifest.json
+feature-assistant/libs/*.jar
+feature-assistant/src/main/assets/kws/*
+feature-workspace/src/main/assets/pi-bundle/pi-agent.tar.gz
 .runtime-cache/
 .llama-build/

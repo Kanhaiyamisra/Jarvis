@@ -51,7 +51,7 @@ import io.github.kanhaiyamisra.jarvis.BuildConfig
 import io.github.kanhaiyamisra.jarvis.hardware.CpuTopology
 import io.github.kanhaiyamisra.jarvis.hardware.MemorySnapshot
 import io.github.kanhaiyamisra.jarvis.runtime.RuntimeCheckResult
-import io.github.kanhaiyamisra.jarvis.ui.theme.ThemeMode
+import io.github.kanhaiyamisra.jarvis.common.theme.ThemeMode
 import java.util.Locale
 
 data class DiagnosticUiState(

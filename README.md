@@ -32,17 +32,23 @@ Approved Phase 0.5 mobile UI mockups live in [`docs/mockups/`](docs/mockups/):
 | `:core-hardware` | big.LITTLE topology & CPU mask builder, live `/proc/meminfo` telemetry, pure-Kotlin GGUF v2/v3 header parser, Per-Model Safe/Hard Context calculator |
 | `:core-engine` | Pluggable `EngineBackend`, `LlamaServerArgsBuilder` (with `--mmproj` / MTP mutual exclusion), version-tagged `--cache-disk` LRU manager, 2-second `OomWatchdog`, `specialUse` Foreground Service |
 | `:core-runtime` | Bundled `nativeLibraryDir` executable shim/symlink manager (`libllama-server.so`, `libnode.so`, `libbusybox.so`, `librg.so`, `libgit.so`), Termux-free environment wiring, self-test runner |
-| `:app` | Phase 1 Diagnostic & Engine Verification Shell (`System \| Light \| Dark` theme, live hardware scan, 1-tap runtime self-test) |
+| `:core-common` | Shared `JarvisTheme`, DataStore `PreferencesRepository`, `SecureApiKeyStore`, `GlobalLlmMutex`, `ApprovalBus`, `CuratedCatalog`, device/voice contracts |
+| `:feature-store` | PocketPal-style Hugging Face GGUF Store, resumable `WorkManager` Range downloader, auto-`mmproj` bundling, SAF `.gguf` import, Voice Packs tab |
+| `:feature-settings` | Material 3 `System \| Light \| Dark` theme, Personal Onboarding, **Unlimited Numeric Context Input Box**, detailed Image/Vision settings, Cloud API keys, Offline-Only mode |
+| `:feature-workspace` | Unmodified `@earendil-works/pi-coding-agent@1.11.0` RPC bridge, File Explorer/Code Viewer/Diffs, interactive BusyBox CLI Terminal, Free Keyless Web Search & Readability/Turndown extension |
+| `:feature-device-tools` | 100% offline `DeviceContextProvider` (date/time/battery/temp/RAM/storage), Open-Meteo optional weather, `DeterministicFastPath`, Tier 1 APIs + opt-in Tier 2 `AccessibilityService`, Bearer-auth loopback bridge |
+| `:feature-assistant` | `VoiceInteractionService` (`ROLE_ASSISTANT`), Gemini-style bottom overlay, 3-phrase Sherpa-ONNX KWS + Voice Match test, strict 0 MB idle on-demand tiny model, Android offline STT/TTS + optional local packs |
+| `:app` | Unified `Jarvis v1.0.0` app, Dual-Mode Home (`Assistant \| Workspace`), `ACTION_SEND` image share intake, Camera `FileProvider`, Navigation & DI |
 
-## Phase 1–6 Roadmap
+## Release Status (`v1.0.0`)
 
 - [x] **Phase 0 / 0.5:** Deep technical research, reality triage, and 7 approved UI mockups
-- [x] **Phase 1 (current):** Repo, NDK r28+ `llama.cpp` (`b13648` + KleidiAI), audited Bionic Node 24 LTS + CLI `jniLibs`, core Kotlin modules & JVM tests, minimal diagnostic APK, 16 KB alignment gate & GitHub Actions CI
-- [ ] **Phase 2:** Full Compose UI, Material 3 themes, Personal Onboarding, PocketPal HF Model Store + auto-`mmproj` + `.gguf` import
-- [ ] **Phase 3:** Official unmodified `@earendil-works/pi-coding-agent@1.11.0` RPC integration, File Explorer/Diff/Terminal, free keyless Web Search extension
-- [ ] **Phase 4:** Shared `JarvisDeviceTools` bridge (Tier 1 always-on APIs + opt-in Tier 2 AccessibilityService)
-- [ ] **Phase 5:** `VoiceInteractionService` Gemini-style bottom overlay, Sherpa-ONNX 3-phrase KWS + Voice Test, on-demand tiny model, built-in/optional STT & TTS
-- [ ] **Phase 6:** Poco M6 Plus stress testing, thermal/OOM tuning, signed release & documentation
+- [x] **Phase 1:** Repo, NDK r28+ `llama.cpp` (`b13648` + KleidiAI), audited Bionic Node 24 LTS + CLI `jniLibs`, core Kotlin modules & 16 KB alignment gate
+- [x] **Phase 2:** Compose Material 3 UI, `System \| Light \| Dark`, Onboarding, PocketPal HF Model Store + auto-`mmproj` + SAF `.gguf` import + Unlimited Context Box + Vision Settings
+- [x] **Phase 3:** Official unmodified `@earendil-works/pi-coding-agent@1.11.0` RPC integration, File Explorer/Diff/Terminal, free keyless Web Search & Markdown reader extension
+- [x] **Phase 4:** Offline `DeviceContextProvider` + shared `JarvisDeviceTools` bridge (Tier 1 always-on + opt-in Tier 2 AccessibilityService)
+- [x] **Phase 5:** `VoiceInteractionService` Gemini bottom overlay, Sherpa-ONNX 3-phrase KWS + Voice Test, strict on-demand tiny model, built-in/optional STT & TTS
+- [x] **Phase 6:** Zero-stub / secret-hygiene audit, 68/68 JVM unit tests + 7/7 Node tests, 27/27 16 KB `.so` check, `zipalign -c -P 16 -v 4`, and `v1.0.0` release
 
 ## Building Locally
 
@@ -50,14 +56,17 @@ Approved Phase 0.5 mobile UI mockups live in [`docs/mockups/`](docs/mockups/):
 # 1. Fetch & patch Bionic Node 24 LTS + BusyBox + ripgrep + git + CA bundle (16 KB verified)
 ./scripts/fetch-or-build-runtime.sh
 
-# 2. Cross-compile llama.cpp b13648 (requires ANDROID_NDK >= r28)
+# 2. Fetch sherpa-onnx v2.0.4 (16 KB) + INT8 KWS + bundle unmodified Pi 1.11.0
+./scripts/fetch-assistant-and-pi.sh
+
+# 3. Cross-compile llama.cpp b13648 (requires ANDROID_NDK >= r28)
 ./scripts/build-llama-android.sh
 
-# 3. Verify 16 KB ELF alignment & DT_NEEDED closure for every .so
+# 4. Verify 16 KB ELF alignment & DT_NEEDED closure for every .so (27/27)
 ./scripts/verify-16kb-alignment.sh
 
-# 4. Run unit tests, lint, and build APK
-./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease
+# 5. Run unit tests, lint, and build Release APK
+./gradlew testDebugUnitTest lintDebug assembleRelease
 ```
 
 See [`docs/RUNTIME_BINARY_AUDIT.md`](docs/RUNTIME_BINARY_AUDIT.md) for exact pinned versions, SHA-256 digests, `DT_NEEDED` dependency audit, and Android 10–16 W^X / 16 KB compliance notes.
