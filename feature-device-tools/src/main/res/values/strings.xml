@@ -1,4 +1,0 @@
-<resources>
-    <string name="jarvis_a11y_service_label">Jarvis Assistant Actions (Optional Tier 2)</string>
-    <string name="jarvis_a11y_service_description">Optional and off by default. When you enable this, Jarvis can tap Send in WhatsApp/Telegram only after your explicit inline confirmation, play the top YouTube search result, or toggle Quick Settings tiles (experimental). Jarvis works offline without this service via standard Android intents.</string>
-</resources>

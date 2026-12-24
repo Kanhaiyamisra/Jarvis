@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer concentric arc ring -->
+    <path
+        android:pathData="M54,22 A32,32 0 1,1 53.99,22 Z"
+        android:strokeColor="#22D3EE"
+        android:strokeWidth="3.2"
+        android:fillColor="#00000000" />
+    <!-- Inner subtle ring -->
+    <path
+        android:pathData="M54,30 A24,24 0 1,1 53.99,30 Z"
+        android:strokeColor="#6366F1"
+        android:strokeWidth="2.0"
+        android:strokeAlpha="0.85"
+        android:fillColor="#0F1B33" />
+    <!-- Stylized geometric 'J' spark core -->
+    <path
+        android:pathData="M58,38 L58,59 C58,64.8 54.0,68.5 48.2,68.5 C44.8,68.5 42.0,67.1 40.3,64.8 L44.4,61.0 C45.4,62.3 46.7,63.0 48.3,63.0 C50.8,63.0 52.2,61.3 52.2,58.6 L52.2,38 Z"
+        android:fillColor="#F8FAFC" />
+    <!-- Accent node dot -->
+    <path
+        android:pathData="M62.5,38.5 A3.5,3.5 0 1,1 62.49,38.5 Z"
+        android:fillColor="#22D3EE" />
+</vector>

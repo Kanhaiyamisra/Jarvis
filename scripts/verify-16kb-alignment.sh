@@ -8,7 +8,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-LIB_DIR="${1:-${REPO_ROOT}/app/src/main/jniLibs/arm64-v8a}"
+LIB_DIR="${1:-${REPO_ROOT}/android/app/src/main/jniLibs/arm64-v8a}"
 APK_PATH="${2:-}"
 
 READELF_BIN="$(command -v llvm-readelf || command -v readelf || true)"
