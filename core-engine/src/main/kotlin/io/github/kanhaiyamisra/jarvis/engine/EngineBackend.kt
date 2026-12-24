@@ -26,6 +26,18 @@ enum class ReasoningMode(val llamaFlag: String) {
 }
 
 /**
+ * Live runtime inference metrics surfaced on the Active Engine Pill and chat cards.
+ */
+data class EngineTelemetry(
+    val ttftMs: Long? = null,
+    val prefillTps: Double? = null,
+    val decodeTps: Double? = null,
+    val ctxUsed: Int = 0,
+    val ctxMax: Int = 0,
+    val loadedRssMb: Long = 0L
+)
+
+/**
  * Full configuration to launch a local loopback inference server.
  */
 data class ServerLaunchConfig(
@@ -40,6 +52,13 @@ data class ServerLaunchConfig(
     val reasoningMode: ReasoningMode = ReasoningMode.OFF,
     val backendMode: BackendMode = BackendMode.AUTO_CPU,
     val parallelSlots: Int = 1,
+    val batchSize: Int = 512,
+    val ubatchSize: Int = 256,
+    val overrideDecodeThreads: Int = 0,
+    val overrideBatchThreads: Int = 0,
+    val cacheReuseTokens: Int = 256,
+    val slotPromptSimilarity: Float = 0.5f,
+    val priorityLevel: Int = 2,
     val cacheRamMiB: Int = 256,
     val cacheDiskDir: File? = null,
     val cacheDiskMaxMiB: Int = 2048,
@@ -48,6 +67,7 @@ data class ServerLaunchConfig(
     val thermalLevel: ThermalLevel = ThermalLevel.NOMINAL,
     val batteryPercent: Int = 100,
     val useJinja: Boolean = true,
+    val startupTimeoutMs: Long = 25_000L,
     val topology: CpuTopology
 )
 
@@ -56,14 +76,42 @@ data class ServerLaunchConfig(
  */
 sealed interface EngineState {
     data object Idle : EngineState
-    data class Starting(val modelName: String, val port: Int) : EngineState
-    data class Ready(val modelName: String, val baseUrl: String, val port: Int) : EngineState
+
+    data class Starting(
+        val modelName: String,
+        val port: Int,
+        val stage: String = "Starting engine",
+        val elapsedMs: Long = 0L,
+        val recentLogs: List<String> = emptyList()
+    ) : EngineState
+
+    data class Ready(
+        val modelName: String,
+        val baseUrl: String,
+        val port: Int,
+        val contextSize: Int = 0,
+        val kvQuant: String = "q4_0",
+        val visionActive: Boolean = false,
+        val mtpActive: Boolean = false,
+        val modelFilePath: String = "",
+        val loadedRssMb: Long = 0L,
+        val telemetry: EngineTelemetry = EngineTelemetry()
+    ) : EngineState
+
     data class Stopping(val reason: String) : EngineState
-    data class Error(val message: String, val recentLogs: List<String> = emptyList()) : EngineState
+
+    data class Error(
+        val message: String,
+        val recentLogs: List<String> = emptyList(),
+        val exitCode: Int? = null,
+        val signalName: String? = null,
+        val contextSize: Int? = null,
+        val modelName: String? = null
+    ) : EngineState
 }
 
 /**
- * Pluggable local inference backend abstraction (llama.cpp in v1; future backends cleanly swappable).
+ * Pluggable local inference backend abstraction (llama.cpp + libjarvis-engine.so).
  */
 interface EngineBackend {
     val backendId: String
@@ -74,4 +122,6 @@ interface EngineBackend {
     suspend fun start(config: ServerLaunchConfig): Result<String>
     suspend fun stop(reason: String = "User requested")
     suspend fun healthCheck(): Boolean
+    fun updateTelemetry(update: (EngineTelemetry) -> EngineTelemetry) {}
+    fun refreshLoadedRssMb(): Long = 0L
 }

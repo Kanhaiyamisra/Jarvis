@@ -299,6 +299,29 @@ class HuggingFaceApiClient(
         ): DownloadTargetSpec {
             if (spec.id == QWEN4B_ID) {
                 return when (qwen4bVariant) {
+                    Qwen4bVariant.TEXT_ONLY -> {
+                        val textFileName = spec.altFileName ?: spec.defaultFileName
+                        val mainFile = repoFiles
+                            ?.firstOrNull { it.fileName.equals(textFileName, ignoreCase = true) }
+                        val resolvedMainPath = mainFile?.path ?: textFileName
+                        val resolvedMainSize = mainFile?.exactSizeBytes?.takeIf { it > 0L }
+                            ?: (2740L * 1024L * 1024L)
+                        DownloadTargetSpec(
+                            modelId = spec.id,
+                            displayName = "${spec.displayName} (Text-Only)",
+                            hfRepoId = QWEN4B_VISION_REPO,
+                            fileName = resolvedMainPath.substringAfterLast('/'),
+                            downloadUrl = buildResolveUrl(QWEN4B_VISION_REPO, resolvedMainPath),
+                            expectedSizeBytes = resolvedMainSize,
+                            mmprojFileName = null,
+                            mmprojDownloadUrl = null,
+                            mmprojExpectedSizeBytes = 0L,
+                            category = spec.category,
+                            licenseLabel = spec.licenseLabel,
+                            supportsVision = false,
+                            supportsMtp = false
+                        )
+                    }
                     Qwen4bVariant.MTP_SPEED -> {
                         val file = repoFiles
                             ?.firstOrNull { it.fileName.equals(spec.defaultFileName, ignoreCase = true) }

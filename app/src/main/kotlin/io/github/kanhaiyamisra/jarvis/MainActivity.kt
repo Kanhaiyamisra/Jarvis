@@ -66,6 +66,16 @@ class MainActivity : ComponentActivity() {
             val installedModels by container.installedModels.collectAsState()
             val installedVoicePacks by container.installedVoicePacks.collectAsState()
             val chatState by container.chatOrchestrator.state.collectAsState()
+            val engineState by container.chatOrchestrator.engineState.collectAsState()
+            val piTurns by container.chatOrchestrator.piTurns.collectAsState()
+            val piStatusNote by container.chatOrchestrator.piStatusNote.collectAsState()
+            val piContextUsed by container.chatOrchestrator.piContextUsed.collectAsState()
+            val piContextMax by container.chatOrchestrator.piContextMax.collectAsState()
+            val piThinkingLevel by container.chatOrchestrator.piThinkingLevel.collectAsState()
+            val piIsRunning by container.chatOrchestrator.piIsRunning.collectAsState()
+            val piIsCompacting by container.piRpcClient.isCompacting.collectAsState()
+            val piSessionName by container.piRpcClient.sessionName.collectAsState()
+            val piSlashCommands by container.piRpcClient.slashCommands.collectAsState()
             val pendingApprovals by ApprovalBus.pendingQueue.collectAsState()
             val piSteps by container.piRpcClient.steps.collectAsState()
 
@@ -76,7 +86,7 @@ class MainActivity : ComponentActivity() {
             var attachedImages by remember { mutableStateOf<List<Uri>>(emptyList()) }
             var isListening by remember { mutableStateOf(false) }
             var cameraTempUri by remember { mutableStateOf<Uri?>(null) }
-            var workspaceInitialTab by remember { mutableStateOf(WorkspaceTab.FILES) }
+            var workspaceInitialTab by remember { mutableStateOf(WorkspaceTab.PI_AGENT) }
 
             val incomingShared by sharedImagesState
             val incomingPrefill by prefillQueryState
@@ -100,6 +110,10 @@ class MainActivity : ComponentActivity() {
                     when (r) {
                         "store_assistant" -> navController.navigate("store/assistant")
                         "home" -> navController.navigate("home")
+                        "workspace" -> {
+                            workspaceInitialTab = WorkspaceTab.PI_AGENT
+                            navController.navigate("workspace")
+                        }
                     }
                 }
             }
@@ -223,6 +237,7 @@ class MainActivity : ComponentActivity() {
                         HomeChatScreen(
                             prefs = prefs,
                             chatState = chatState,
+                            engineState = engineState,
                             pendingApprovals = pendingApprovals,
                             attachedImages = attachedImages,
                             composerText = composerText,
@@ -230,6 +245,10 @@ class MainActivity : ComponentActivity() {
                             onComposerChange = { composerText = it },
                             onModeSwitch = { mode ->
                                 scope.launch { container.preferencesRepository.update { it.appMode(mode) } }
+                                if (mode == io.github.kanhaiyamisra.jarvis.common.model.AppMode.WORKSPACE) {
+                                    workspaceInitialTab = WorkspaceTab.PI_AGENT
+                                    navController.navigate("workspace")
+                                }
                             },
                             onToggleWebSearch = {
                                 scope.launch {
@@ -257,6 +276,14 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             },
+                            onLoadActiveModel = {
+                                val model = container.resolveCodingModel()
+                                if (model != null) container.chatOrchestrator.loadModelExplicit(model)
+                                else navController.navigate("store/coding")
+                            },
+                            onOffloadEngine = { container.chatOrchestrator.offloadEngine() },
+                            onRetryEngine = { container.chatOrchestrator.retryEngine() },
+                            onFallback4096 = { container.chatOrchestrator.fallback4096() },
                             onSend = {
                                 val text = composerText
                                 val imgs = attachedImages
@@ -303,10 +330,12 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                             onOpenFiles = {
+                                scope.launch { container.preferencesRepository.update { it.appMode(io.github.kanhaiyamisra.jarvis.common.model.AppMode.WORKSPACE) } }
                                 workspaceInitialTab = WorkspaceTab.FILES
                                 navController.navigate("workspace")
                             },
                             onOpenTerminal = {
+                                scope.launch { container.preferencesRepository.update { it.appMode(io.github.kanhaiyamisra.jarvis.common.model.AppMode.WORKSPACE) } }
                                 workspaceInitialTab = WorkspaceTab.TERMINAL
                                 navController.navigate("workspace")
                             },
@@ -317,18 +346,75 @@ class MainActivity : ComponentActivity() {
                     }
 
                     composable("workspace") {
+                        val readyEngine = engineState as? io.github.kanhaiyamisra.jarvis.engine.EngineState.Ready
+                        val engError = engineState as? io.github.kanhaiyamisra.jarvis.engine.EngineState.Error
+                        val engineLabel = when (val e = engineState) {
+                            is io.github.kanhaiyamisra.jarvis.engine.EngineState.Ready ->
+                                "Loaded · ${e.modelName} · ${e.loadedRssMb} MB" +
+                                    (e.telemetry.decodeTps?.let { " · ${String.format(java.util.Locale.US, "%.1f", it)} t/s" } ?: "")
+                            is io.github.kanhaiyamisra.jarvis.engine.EngineState.Starting ->
+                                "${e.stage}… (${e.elapsedMs / 1000}s)"
+                            is io.github.kanhaiyamisra.jarvis.engine.EngineState.Error ->
+                                "Engine error"
+                            else -> "Unloaded · 0 MB (tap to Load)"
+                        }
                         WorkspaceScreen(
                             projectManager = container.projectManager,
                             terminalManager = container.terminalManager,
                             piClient = container.piRpcClient,
+                            ecosystem = container.piEcosystemManager,
+                            rgBinary = File(container.runtimeManager.nativeLibraryDir, "librg.so"),
+                            piCallbacks = io.github.kanhaiyamisra.jarvis.workspace.PiWorkspaceCallbacks(
+                                turns = piTurns,
+                                isRunning = piIsRunning,
+                                isCompacting = piIsCompacting,
+                                statusNote = piStatusNote,
+                                contextUsed = piContextUsed,
+                                contextMax = piContextMax,
+                                thinkingLevel = piThinkingLevel,
+                                sessionName = piSessionName,
+                                slashCommands = piSlashCommands,
+                                activeEngineLabel = engineLabel,
+                                activeEngineLoaded = readyEngine != null,
+                                engineError = engError?.message,
+                                engineErrorLogs = engError?.recentLogs.orEmpty(),
+                                onSendPrompt = { container.chatOrchestrator.sendPiPrompt(it) },
+                                onSteer = { container.chatOrchestrator.steerPi(it) },
+                                onFollowUp = { container.chatOrchestrator.followUpPi(it) },
+                                onAbort = { container.chatOrchestrator.abortPi() },
+                                onRunSlashCommand = { container.chatOrchestrator.runPiSlashCommand(it) },
+                                onSetThinkingLevel = { container.chatOrchestrator.setPiThinkingLevel(it) },
+                                onLoadOrOffloadEngine = {
+                                    if (readyEngine != null) {
+                                        container.chatOrchestrator.offloadEngine()
+                                    } else {
+                                        val m = container.resolveCodingModel()
+                                        if (m != null) container.chatOrchestrator.loadModelExplicit(m)
+                                        else navController.navigate("store/coding")
+                                    }
+                                },
+                                onRetryEngine = { container.chatOrchestrator.retryEngine() },
+                                onFallback4096 = { container.chatOrchestrator.fallback4096() },
+                                onOpenModelStore = { navController.navigate("store/coding") },
+                                onForkFromEntry = { container.chatOrchestrator.forkPiFromEntry(it) },
+                                onSwitchSession = { container.chatOrchestrator.switchPiSession(it) },
+                                onReloadEcosystem = { container.chatOrchestrator.reloadPiEcosystem() },
+                                onExportHtml = { container.chatOrchestrator.exportPiSessionHtml(this@MainActivity) }
+                            ),
                             externalSteps = piSteps,
                             initialProjectId = prefs.activeProjectId,
                             initialTab = workspaceInitialTab,
                             onProjectChanged = { pid ->
                                 scope.launch { container.preferencesRepository.update { it.activeProjectId(pid) } }
                             },
-                            onOpenChat = { navController.popBackStack("home", false) },
-                            onBack = { navController.popBackStack() },
+                            onOpenChat = {
+                                scope.launch { container.preferencesRepository.update { it.appMode(io.github.kanhaiyamisra.jarvis.common.model.AppMode.ASSISTANT) } }
+                                navController.popBackStack("home", false)
+                            },
+                            onBack = {
+                                scope.launch { container.preferencesRepository.update { it.appMode(io.github.kanhaiyamisra.jarvis.common.model.AppMode.ASSISTANT) } }
+                                navController.popBackStack("home", false)
+                            },
                             onSafUriSelected = { uri ->
                                 scope.launch {
                                     runCatching {
@@ -360,6 +446,12 @@ class MainActivity : ComponentActivity() {
                                 importGgufLauncher.launch(arrayOf("application/octet-stream", "*/*"))
                             },
                             initialCategory = initCategory,
+                            engineState = engineState,
+                            onLoadModel = { model -> container.chatOrchestrator.loadModelExplicit(model) },
+                            onOffloadModel = { container.chatOrchestrator.offloadEngine() },
+                            onToggleModelVision = { id, disable ->
+                                scope.launch { container.preferencesRepository.update { it.setModelVisionDisabled(id, disable) } }
+                            },
                             onBackClick = { navController.popBackStack() }
                         )
                     }
@@ -370,6 +462,9 @@ class MainActivity : ComponentActivity() {
                             preferencesRepository = container.preferencesRepository,
                             installedModels = installedModels,
                             installedVoicePacks = installedVoicePacks,
+                            engineState = engineState,
+                            onRunAutoTune = { onProg -> container.chatOrchestrator.runAutoTune(onProg) },
+                            onRunBenchmark = { container.chatOrchestrator.runSpeedBenchmark() },
                             onBackClick = { navController.popBackStack() },
                             onOpenWakeWordsClick = { navController.navigate("wake_words") },
                             onOpenModelStoreClick = { navController.navigate("store/voice") },

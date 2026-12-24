@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -87,6 +88,7 @@ import io.github.kanhaiyamisra.jarvis.common.model.ModelCategory
 import io.github.kanhaiyamisra.jarvis.common.model.Qwen4bVariant
 import io.github.kanhaiyamisra.jarvis.common.model.VoicePackSpec
 import io.github.kanhaiyamisra.jarvis.common.theme.JarvisColors
+import io.github.kanhaiyamisra.jarvis.engine.EngineState
 import io.github.kanhaiyamisra.jarvis.hardware.ContextBudgetResult
 import io.github.kanhaiyamisra.jarvis.hardware.MemoryTelemetry
 import io.github.kanhaiyamisra.jarvis.hardware.RamFitBadge
@@ -97,7 +99,8 @@ import java.util.Locale
 /**
  * Clean Material 3 Model Store supporting:
  * - Curated local models with live RAM fit badges (`ContextBudgetCalculator` + `/proc/meminfo`)
- * - Automatic companion `mmproj` bundling & explicit `Qwen3.5-4B` MTP vs Vision choice
+ * - Explicit PocketPal-style Load / Offload (Unload) controls + live RAM residency
+ * - Automatic companion `mmproj` bundling, per-model Vision ON/OFF (Text-Only), and 3-mode `Qwen3.5-4B`
  * - Live Hugging Face GGUF discovery & repo tree inspection
  * - Optional Sherpa-ONNX Voice Packs (`Whisper Tiny`, `Piper EN`, `Kokoro-82M`)
  * - Resumable pinned download card (`Pause` / `Resume` / `Cancel` + speed + ETA)
@@ -113,6 +116,10 @@ fun ModelStoreScreen(
     onImportGgufClick: () -> Unit,
     modifier: Modifier = Modifier,
     initialCategory: ModelCategory = ModelCategory.CODING_EVERYDAY,
+    engineState: EngineState = EngineState.Idle,
+    onLoadModel: ((InstalledModel) -> Unit)? = null,
+    onOffloadModel: (() -> Unit)? = null,
+    onToggleModelVision: ((modelId: String, disableVision: Boolean) -> Unit)? = null,
     apiClient: HuggingFaceApiClient = remember { HuggingFaceApiClient() },
     onBackClick: (() -> Unit)? = null
 ) {
@@ -198,6 +205,7 @@ fun ModelStoreScreen(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .safeDrawingPadding()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Header row
@@ -464,6 +472,16 @@ fun ModelStoreScreen(
                                     preferences.activeAssistantModelId == model.id,
                                 availableRamBytes = memSnapshot.availableBytes,
                                 preferences = preferences,
+                                engineState = engineState,
+                                onLoad = onLoadModel?.let { fn -> { fn(model) } },
+                                onOffload = onOffloadModel,
+                                onToggleVision = { disableVision ->
+                                    if (onToggleModelVision != null) {
+                                        onToggleModelVision(model.id, disableVision)
+                                    } else {
+                                        scope.launch { preferencesRepository.update { it.setModelVisionDisabled(model.id, disableVision) } }
+                                    }
+                                },
                                 onSetActive = {
                                     scope.launch {
                                         preferencesRepository.update {
@@ -507,12 +525,23 @@ fun ModelStoreScreen(
                             qwen4bVariant = preferences.qwen4bVariant,
                             nanbeigeUseQ4 = nanbeigeUseQ4,
                             offlineMode = preferences.offlineOnlyMode,
+                            engineState = engineState,
+                            visionDisabled = spec.id in preferences.visionDisabledModelIds,
                             onSelectQwen4bVariant = { variant ->
                                 scope.launch {
                                     preferencesRepository.update { it.qwen4bVariant(variant) }
                                 }
                             },
                             onToggleNanbeigeQuant = { useQ4 -> nanbeigeUseQ4 = useQ4 },
+                            onToggleVision = { disableVision ->
+                                if (onToggleModelVision != null) {
+                                    onToggleModelVision(spec.id, disableVision)
+                                } else {
+                                    scope.launch { preferencesRepository.update { it.setModelVisionDisabled(spec.id, disableVision) } }
+                                }
+                            },
+                            onLoad = installed?.let { m -> onLoadModel?.let { fn -> { fn(m) } } },
+                            onOffload = onOffloadModel,
                             onDownload = {
                                 val target = HuggingFaceApiClient.buildCuratedDownloadTarget(
                                     spec = spec,
@@ -696,8 +725,13 @@ private fun CuratedModelCard(
     qwen4bVariant: Qwen4bVariant,
     nanbeigeUseQ4: Boolean,
     offlineMode: Boolean,
+    engineState: EngineState,
+    visionDisabled: Boolean,
     onSelectQwen4bVariant: (Qwen4bVariant) -> Unit,
     onToggleNanbeigeQuant: (Boolean) -> Unit,
+    onToggleVision: (Boolean) -> Unit,
+    onLoad: (() -> Unit)?,
+    onOffload: (() -> Unit)?,
     onDownload: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
@@ -709,6 +743,8 @@ private fun CuratedModelCard(
     val isPaused = downloadState?.status == ModelDownloadWorker.STATUS_PAUSED
 
     val displayedSizeText = when {
+        spec.id == HuggingFaceApiClient.QWEN4B_ID && qwen4bVariant == Qwen4bVariant.TEXT_ONLY ->
+            "2.74 GB · Q4_K_M · Text-Only (Saves ~500 MB)"
         spec.id == HuggingFaceApiClient.QWEN4B_ID && qwen4bVariant == Qwen4bVariant.MTP_SPEED ->
             "2.83 GB · Q4_K_M · MTP Speed"
         spec.id == HuggingFaceApiClient.QWEN4B_ID && qwen4bVariant == Qwen4bVariant.VISION ->
@@ -860,32 +896,17 @@ private fun CuratedModelCard(
                 }
             }
 
-            // Explicit Qwen3.5-4B mutual-exclusion choice: MTP Speed vs Vision + mmproj
+            // Explicit Qwen3.5-4B 3-mode mutual-exclusion choice
             if (spec.requiresModeChoice) {
                 Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = "Choose one mode",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ChoiceChipPill(
-                        label = Qwen4bVariant.MTP_SPEED.label,
-                        selected = qwen4bVariant == Qwen4bVariant.MTP_SPEED,
-                        leadingIcon = if (qwen4bVariant == Qwen4bVariant.MTP_SPEED) Icons.Rounded.Check else Icons.Rounded.Speed,
-                        onClick = { onSelectQwen4bVariant(Qwen4bVariant.MTP_SPEED) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    ChoiceChipPill(
-                        label = Qwen4bVariant.VISION.label,
-                        selected = qwen4bVariant == Qwen4bVariant.VISION,
-                        leadingIcon = if (qwen4bVariant == Qwen4bVariant.VISION) Icons.Rounded.Check else Icons.Rounded.PhotoCamera,
-                        onClick = { onSelectQwen4bVariant(Qwen4bVariant.VISION) },
+                    Text(
+                        text = "Choose mode (mutually exclusive)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f)
                     )
                     ModelActionButton(
@@ -902,13 +923,58 @@ private fun CuratedModelCard(
                         onSetActive = onSetActive
                     )
                 }
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Qwen4bVariant.entries.forEach { variant ->
+                        ChoiceChipPill(
+                            label = variant.label,
+                            selected = qwen4bVariant == variant,
+                            leadingIcon = when {
+                                qwen4bVariant == variant -> Icons.Rounded.Check
+                                variant == Qwen4bVariant.MTP_SPEED -> Icons.Rounded.Speed
+                                variant == Qwen4bVariant.VISION -> Icons.Rounded.PhotoCamera
+                                else -> Icons.Rounded.Memory
+                            },
+                            onClick = { onSelectQwen4bVariant(variant) }
+                        )
+                    }
+                }
             }
 
-            // Installed footer actions (Delete icon + exact size info)
+            // Per-model Vision ON/OFF (Text-Only Mode) toggle for any VL model with mmproj
+            if (!spec.requiresModeChoice && (installedModel?.mmprojPath != null || spec.mmprojFileName != null)) {
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ChoiceChipPill(
+                        label = "Vision + mmproj",
+                        selected = !visionDisabled,
+                        leadingIcon = Icons.Rounded.PhotoCamera,
+                        onClick = { onToggleVision(false) }
+                    )
+                    ChoiceChipPill(
+                        label = "Text-Only (Saves RAM)",
+                        selected = visionDisabled,
+                        leadingIcon = Icons.Rounded.Memory,
+                        onClick = { onToggleVision(true) }
+                    )
+                }
+            }
+
+            // Installed footer actions: Live RAM Residency + Load/Offload + Delete
             if (isInstalled && installedModel != null) {
                 Spacer(modifier = Modifier.height(10.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Spacer(modifier = Modifier.height(8.dp))
+                val isLoadedHere = engineState is EngineState.Ready &&
+                    (engineState.modelFilePath == installedModel.filePath || engineState.modelName == installedModel.displayName)
+                val isStartingHere = engineState is EngineState.Starting &&
+                    engineState.modelName == installedModel.displayName
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -916,26 +982,42 @@ private fun CuratedModelCard(
                     Icon(
                         imageVector = Icons.Rounded.CheckCircle,
                         contentDescription = null,
-                        tint = JarvisColors.Emerald,
+                        tint = if (isLoadedHere) JarvisColors.Emerald else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = buildString {
-                            append("Installed · ${formatBytesCompact(installedModel.fileSizeBytes)}")
-                            if (installedModel.mmprojSizeBytes > 0L) {
-                                append(" + ${formatBytesCompact(installedModel.mmprojSizeBytes)} mmproj")
+                            when {
+                                isLoadedHere -> append("Loaded · ${engineState.loadedRssMb} MB RAM")
+                                isStartingHere -> append("Loading… ${engineState.stage}")
+                                else -> append("Unloaded · 0 MB")
                             }
-                            if (installedModel.architecture != "unknown") {
-                                append(" · ${installedModel.architecture}")
-                            }
+                            append(" · ${formatBytesCompact(installedModel.fileSizeBytes)}")
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isLoadedHere) JarvisColors.Emerald else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (isLoadedHere && onOffload != null) {
+                        OutlinedButton(
+                            onClick = onOffload,
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text("Offload", style = MaterialTheme.typography.labelSmall, color = JarvisColors.Amber)
+                        }
+                    } else if (!isStartingHere && onLoad != null) {
+                        Button(
+                            onClick = onLoad,
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                        ) {
+                            Text("Load", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                     IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.Delete,
@@ -957,23 +1039,34 @@ private fun InstalledCustomModelCard(
     isActive: Boolean,
     availableRamBytes: Long,
     preferences: JarvisPreferences,
+    engineState: EngineState,
+    onLoad: (() -> Unit)?,
+    onOffload: (() -> Unit)?,
+    onToggleVision: (Boolean) -> Unit,
     onSetActive: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val budget = remember(model, availableRamBytes, preferences.kvQuant) {
+    val visionDisabled = model.id in preferences.visionDisabledModelIds
+    val effectiveMmprojBytes = if (visionDisabled) 0L else model.mmprojSizeBytes
+    val budget = remember(model, availableRamBytes, preferences.kvQuant, effectiveMmprojBytes) {
         io.github.kanhaiyamisra.jarvis.hardware.ContextBudgetCalculator.calculate(
             metadata = StoreContextEstimator.installedToMetadata(model),
             availableRamBytes = availableRamBytes,
             selectedKvQuant = preferences.kvQuant,
-            mmprojFileBytes = model.mmprojSizeBytes
+            mmprojFileBytes = effectiveMmprojBytes
         )
     }
+    val isLoadedHere = engineState is EngineState.Ready &&
+        (engineState.modelFilePath == model.filePath || engineState.modelName == model.displayName)
+    val isStartingHere = engineState is EngineState.Starting &&
+        engineState.modelName == model.displayName
+
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(
-            width = if (isActive) 1.5.dp else 1.dp,
-            color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+            width = if (isActive || isLoadedHere) 1.5.dp else 1.dp,
+            color = if (isLoadedHere) JarvisColors.Emerald else if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -1026,8 +1119,57 @@ private fun InstalledCustomModelCard(
             ) {
                 RamFitPill(budget = budget)
                 NeutralPill(text = "Arch: ${model.architecture}")
-                if (model.mmprojPath != null) NeutralPill(text = "Vision mmproj")
+                if (model.mmprojPath != null) NeutralPill(text = if (visionDisabled) "Text-Only" else "Vision mmproj")
                 NeutralPill(text = model.licenseLabel)
+            }
+            if (model.mmprojPath != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ChoiceChipPill(
+                        label = "Vision + mmproj",
+                        selected = !visionDisabled,
+                        leadingIcon = Icons.Rounded.PhotoCamera,
+                        onClick = { onToggleVision(false) }
+                    )
+                    ChoiceChipPill(
+                        label = "Text-Only",
+                        selected = visionDisabled,
+                        leadingIcon = Icons.Rounded.Memory,
+                        onClick = { onToggleVision(true) }
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = when {
+                        isLoadedHere -> "Loaded in RAM · ${engineState.loadedRssMb} MB"
+                        isStartingHere -> "Loading… ${engineState.stage}"
+                        else -> "Unloaded · 0 MB"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isLoadedHere) JarvisColors.Emerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                if (isLoadedHere && onOffload != null) {
+                    OutlinedButton(
+                        onClick = onOffload,
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Text("Offload", style = MaterialTheme.typography.labelSmall, color = JarvisColors.Amber)
+                    }
+                } else if (!isStartingHere && onLoad != null) {
+                    Button(
+                        onClick = onLoad,
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Text("Load", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
             }
         }
     }

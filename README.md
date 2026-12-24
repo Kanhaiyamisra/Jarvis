@@ -30,17 +30,17 @@ Approved Phase 0.5 mobile UI mockups live in [`docs/mockups/`](docs/mockups/):
 | Module | Purpose |
 |---|---|
 | `:core-hardware` | big.LITTLE topology & CPU mask builder, live `/proc/meminfo` telemetry, pure-Kotlin GGUF v2/v3 header parser, Per-Model Safe/Hard Context calculator |
-| `:core-engine` | Pluggable `EngineBackend`, `LlamaServerArgsBuilder` (with `--mmproj` / MTP mutual exclusion), version-tagged `--cache-disk` LRU manager, 2-second `OomWatchdog`, `specialUse` Foreground Service |
-| `:core-runtime` | Bundled `nativeLibraryDir` executable shim/symlink manager (`libllama-server.so`, `libnode.so`, `libbusybox.so`, `librg.so`, `libgit.so`), Termux-free environment wiring, self-test runner |
+| `:core-engine` | Custom C++ NDK `libjarvis-engine.so` (PTY, explicit `argv[0]`, ISA/RSS telemetry, JSON tool sanitizer), `LlamaServerArgsBuilder` (SM4450 tuned, `--mmproj`/MTP mutex), `EngineAutoTuner`, `--cache-disk` LRU, 2s `OomWatchdog` |
+| `:core-runtime` | Bundled `nativeLibraryDir` executable shim/symlink manager (`libllama-server.so`, `libjarvis-engine.so`, `libnode.so`, `libbusybox.so`, `librg.so`, `libgit.so`), `bin/pi` wrapper, Termux-free environment, self-test runner |
 | `:core-common` | Shared `JarvisTheme`, DataStore `PreferencesRepository`, `SecureApiKeyStore`, `GlobalLlmMutex`, `ApprovalBus`, `CuratedCatalog`, device/voice contracts |
-| `:feature-store` | PocketPal-style Hugging Face GGUF Store, resumable `WorkManager` Range downloader, auto-`mmproj` bundling, SAF `.gguf` import, Voice Packs tab |
-| `:feature-settings` | Material 3 `System \| Light \| Dark` theme, Personal Onboarding, **Unlimited Numeric Context Input Box**, detailed Image/Vision settings, Cloud API keys, Offline-Only mode |
-| `:feature-workspace` | Unmodified `@earendil-works/pi-coding-agent@1.11.0` RPC bridge, File Explorer/Code Viewer/Diffs, interactive BusyBox CLI Terminal, Free Keyless Web Search & Readability/Turndown extension |
+| `:feature-store` | PocketPal-style Hugging Face GGUF Store, Load/Offload + live RAM residency, Vision Text-Only toggle, 3-mode `Qwen3.5-4B`, resumable downloader, SAF `.gguf` import, Voice Packs |
+| `:feature-settings` | Material 3 `System \| Light \| Dark`, Onboarding, **Unlimited Context Input Box**, SM4450 Auto-Tuner & Speed Benchmark, Vision Settings, Pi Approval toggle, Cloud API keys, Offline-Only |
+| `:feature-workspace` | Authentic unmodified `@earendil-works/pi-coding-agent@1.11.0` IDE (`Pi Agent \| Files \| Tree \| Live Pi \| Config`), persistent `--session-dir`, `/` & `@file`, Steer/Queue/Esc, `PiEcosystemManager`, ANSI PTY TUI, Free Web Search |
 | `:feature-device-tools` | 100% offline `DeviceContextProvider` (date/time/battery/temp/RAM/storage), Open-Meteo optional weather, `DeterministicFastPath`, Tier 1 APIs + opt-in Tier 2 `AccessibilityService`, Bearer-auth loopback bridge |
 | `:feature-assistant` | `VoiceInteractionService` (`ROLE_ASSISTANT`), Gemini-style bottom overlay, 3-phrase Sherpa-ONNX KWS + Voice Match test, strict 0 MB idle on-demand tiny model, Android offline STT/TTS + optional local packs |
-| `:app` | Unified `Jarvis v1.0.1` app (`standard` Play-Protect-ready + optional `handsfree` Accessibility editions), Dual-Mode Home (`Assistant \| Workspace`), `ACTION_SEND` image share intake, Camera `FileProvider`, Navigation & DI |
+| `:app` | Unified `Jarvis v1.0.2` app (`standard` Play-Protect-ready + optional `handsfree` Accessibility editions), Dual-Mode (`Assistant \| Workspace`), `ACTION_SEND` intake, Camera `FileProvider`, Navigation & DI |
 
-## Release Status (`v1.0.1`)
+## Release Status (`v1.0.2`)
 
 - [x] **Phase 0 / 0.5:** Deep technical research, reality triage, and 7 approved UI mockups
 - [x] **Phase 1:** Repo, NDK r28+ `llama.cpp` (`b13648` + KleidiAI), audited Bionic Node 24 LTS + CLI `jniLibs`, core Kotlin modules & 16 KB alignment gate
@@ -48,14 +48,15 @@ Approved Phase 0.5 mobile UI mockups live in [`docs/mockups/`](docs/mockups/):
 - [x] **Phase 3:** Official unmodified `@earendil-works/pi-coding-agent@1.11.0` RPC integration, File Explorer/Diff/Terminal, free keyless Web Search & Markdown reader extension
 - [x] **Phase 4:** Offline `DeviceContextProvider` + shared `JarvisDeviceTools` bridge (Tier 1 always-on + optional `handsfree` Tier 2 AccessibilityService)
 - [x] **Phase 5:** `VoiceInteractionService` Gemini bottom overlay, Sherpa-ONNX 3-phrase KWS + Voice Test, strict on-demand tiny model, built-in/optional STT & TTS
-- [x] **Phase 6 (`v1.0.1`):** Play-Protect-ready `standard` APK (omits `BIND_ACCESSIBILITY_SERVICE` for clean installs in India & Enhanced Fraud Protection regions), permanent RSA-2048 `v1+v2+v3` release signing, `Files.isSymbolicLink()` hardening, and dual-APK releases (`Jarvis-v1.0.1-arm64.apk` + optional `Jarvis-v1.0.1-arm64-handsfree.apk`)
+- [x] **Phase 6 (`v1.0.1`):** Play-Protect-ready `standard` APK + permanent RSA-2048 `v1+v2+v3` release signing
+- [x] **Overhaul (`v1.0.2`):** Custom SM4450 C++ NDK engine (`libjarvis-engine.so`), `armv8.2-a+fp16+dotprod -O3 -flto=thin` `llama-server`, `EngineAutoTuner`, fixed `Loading LFM3-1.7B` hang & BusyBox `argv[0]` Exit 127, fixed `pi-agent.tar.gz` asset compression bug, Load/Offload + Vision Text-Only + 3-mode `Qwen3.5-4B`, and 5-tab Official Pi `v1.11.0` IDE (`Pi Agent \| Files \| Tree \| Live Pi \| Config`)
 
 ## Which APK Should I Download?
 
-- **`Jarvis-v1.0.1-arm64.apk` (Recommended — Standard, Play-Protect Ready):** Omits `BIND_ACCESSIBILITY_SERVICE` so it installs cleanly even with Google Play Protect Enhanced Fraud Protection enabled (e.g., in India). Includes 100% of Assistant Mode, Gemini bottom overlay, 3 Wake Words, Official Pi Workspace, Model Store, Web Search, Offline Telemetry, and all Tier 1 phone/app controls.
-- **`Jarvis-v1.0.1-arm64-handsfree.apk` (Optional — Hands-Free Edition):** Adds opt-in Tier 2 `AccessibilityService` UI-click automation (e.g., auto-Send WhatsApp/Telegram after confirmation). Because Android's Enhanced Fraud Protection blocks internet-sideloaded APKs declaring Accessibility in select markets, installing this edition may require temporarily pausing Play Protect or installing via `adb install`.
+- **`Jarvis-v1.0.2-arm64.apk` (Recommended — Standard, Play-Protect Ready):** Omits `BIND_ACCESSIBILITY_SERVICE` so it installs cleanly even with Google Play Protect Enhanced Fraud Protection enabled. Upgrades cleanly in-place over `v1.0.1`.
+- **`Jarvis-v1.0.2-arm64-handsfree.apk` (Optional — Hands-Free Edition):** Adds opt-in Tier 2 `AccessibilityService` UI-click automation (may require temporarily pausing Play Protect or installing via `adb install`).
 
-*Tip:* Keep at least **~1 GB free internal storage** during installation (`~131 MB` APK + `~161 MB` extracted native libs + ART/Pi extraction).
+*Tip:* Keep at least **~1 GB free internal storage** during installation.
 
 ## Building Locally
 
@@ -66,10 +67,12 @@ Approved Phase 0.5 mobile UI mockups live in [`docs/mockups/`](docs/mockups/):
 # 2. Fetch sherpa-onnx v2.0.4 (16 KB) + INT8 KWS + bundle unmodified Pi 1.11.0
 ./scripts/fetch-assistant-and-pi.sh
 
-# 3. Cross-compile llama.cpp b13648 (requires ANDROID_NDK >= r28)
+# 3. Build custom SM4450 C++ NDK engine (libjarvis-engine.so) & tuned llama.cpp b13648
+./scripts/build-jarvis-engine.sh
 ./scripts/build-llama-android.sh
 
-# 4. Verify 16 KB ELF alignment & DT_NEEDED closure for every .so (27/27)
+# 4. Verify SM4450 ISA safety (0 unguarded i8mm/SVE/SME) & 16 KB ELF alignment (28/28)
+./scripts/verify-sm4450-isa.sh
 ./scripts/verify-16kb-alignment.sh
 
 # 5. Run unit tests, lint, and build Standard + Hands-Free Release APKs

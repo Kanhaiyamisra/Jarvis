@@ -154,6 +154,11 @@ sealed class PiRpcRecord {
         val error: String
     ) : PiRpcRecord()
 
+    data class CompactionEvent(
+        val running: Boolean,
+        val summary: String
+    ) : PiRpcRecord()
+
     data class Unknown(val type: String, val raw: JsonObject) : PiRpcRecord()
 }
 
@@ -236,6 +241,20 @@ object PiRpcParser {
                 eventName = obj["event"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 error = obj["error"]?.jsonPrimitive?.contentOrNull.orEmpty()
             )
+            "auto_compaction_start", "compaction_start" -> PiRpcRecord.CompactionEvent(
+                running = true,
+                summary = obj["reason"]?.jsonPrimitive?.contentOrNull ?: "Compacting context…"
+            )
+            "auto_compaction_end", "compaction_end" -> {
+                val resObj = obj["result"]?.let { runCatching { it.jsonObject }.getOrNull() }
+                val summary = resObj?.get("summary")?.jsonPrimitive?.contentOrNull
+                    ?: obj["errorMessage"]?.jsonPrimitive?.contentOrNull
+                    ?: "Context compacted"
+                PiRpcRecord.CompactionEvent(
+                    running = false,
+                    summary = summary
+                )
+            }
             else -> PiRpcRecord.Unknown(type, obj)
         }
     }

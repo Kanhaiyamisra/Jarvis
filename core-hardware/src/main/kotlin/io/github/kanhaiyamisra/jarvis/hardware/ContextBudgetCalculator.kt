@@ -65,6 +65,8 @@ object ContextBudgetCalculator {
     // Safety reserves kept free for HyperOS / Android LMKD headroom
     const val DEFAULT_SOFT_RESERVE_BYTES: Long = 520L * MemorySnapshot.MIB
     const val DEFAULT_HARD_RESERVE_BYTES: Long = 280L * MemorySnapshot.MIB
+    // Prevent first-run auto-loading of 32k ctx on 8 GB phones; user can always type ANY value manually.
+    const val DEFAULT_AUTO_SAFE_CAP: Int = 8192
 
     fun calculate(
         metadata: GgufModelMetadata,
@@ -74,7 +76,8 @@ object ContextBudgetCalculator {
         mmprojFileBytes: Long = 0L,
         softReserveBytes: Long = DEFAULT_SOFT_RESERVE_BYTES,
         hardReserveBytes: Long = DEFAULT_HARD_RESERVE_BYTES,
-        maxUiCap: Int = 32768
+        maxUiCap: Int = 32768,
+        autoSafeCap: Int = DEFAULT_AUTO_SAFE_CAP
     ): ContextBudgetResult {
         val warnings = mutableListOf<String>()
 
@@ -120,9 +123,10 @@ object ContextBudgetCalculator {
         val safeBudgetForKv = (availableRamBytes - softReserveBytes - baseRssBytes).coerceAtLeast(0L)
         val hardBudgetForKv = (availableRamBytes - hardReserveBytes - baseRssBytes).coerceAtLeast(0L)
 
-        val safeCtx = candidateSteps.lastOrNull { step ->
+        val rawSafeCtx = candidateSteps.lastOrNull { step ->
             ceil(selectedPerTok * step).toLong() <= safeBudgetForKv
         } ?: 0
+        val safeCtx = if (autoSafeCap > 0) rawSafeCtx.coerceAtMost(autoSafeCap) else rawSafeCtx
 
         val hardCtx = candidateSteps.lastOrNull { step ->
             ceil(selectedPerTok * step).toLong() <= hardBudgetForKv
@@ -139,12 +143,12 @@ object ContextBudgetCalculator {
         }
 
         val badge = when {
-            hardCtx == 0 || safeCtx == 0 && hardCtx < 2048 -> {
+            hardCtx == 0 || rawSafeCtx == 0 && hardCtx < 2048 -> {
                 warnings += "Insufficient free RAM for safe loading at current settings."
                 RamFitBadge.OOM_RISK
             }
-            safeCtx >= 16384 && baseRssBytes <= 2100L * MemorySnapshot.MIB -> RamFitBadge.FAST_FIT
-            safeCtx >= 8192 && baseRssBytes <= 3100L * MemorySnapshot.MIB -> RamFitBadge.SAFE_FIT
+            rawSafeCtx >= 16384 && baseRssBytes <= 2100L * MemorySnapshot.MIB -> RamFitBadge.FAST_FIT
+            rawSafeCtx >= 8192 && baseRssBytes <= 3100L * MemorySnapshot.MIB -> RamFitBadge.SAFE_FIT
             else -> {
                 warnings += "Tight RAM fit — close heavy apps and keep quantized disk KV enabled."
                 RamFitBadge.TIGHT_FIT

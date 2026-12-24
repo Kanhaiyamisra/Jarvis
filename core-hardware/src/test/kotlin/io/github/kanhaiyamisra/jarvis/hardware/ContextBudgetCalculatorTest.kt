@@ -43,17 +43,27 @@ class ContextBudgetCalculatorTest {
         assertEquals(32_768.0, textResult.kvBytesPerTokenF16, 0.1)
         // 16k q4_0 linear KV = 144 MiB (+ 24 MiB DeltaNet state = 168 MiB)
         assertEquals(168L * mib, textResult.estimateKvBytes(16384, KvCacheQuant.Q4_0))
-        assertTrue(textResult.safeRecommendedContext >= 16384)
+        // Default Auto-Safe cap protects 8 GB HyperOS phones from 32k hang
+        assertEquals(ContextBudgetCalculator.DEFAULT_AUTO_SAFE_CAP, textResult.safeRecommendedContext)
         assertEquals(RamFitBadge.TIGHT_FIT, textResult.ramFitBadge)
+
+        val uncappedText = ContextBudgetCalculator.calculate(
+            metadata = meta,
+            availableRamBytes = 4300L * mib,
+            selectedKvQuant = KvCacheQuant.Q4_0,
+            autoSafeCap = 32768
+        )
+        assertTrue(uncappedText.safeRecommendedContext >= 16384)
 
         // Adding 512 MiB mmproj reduces safe context ceiling and warns MTP off
         val visionResult = ContextBudgetCalculator.calculate(
             metadata = meta,
             availableRamBytes = 4300L * mib,
             selectedKvQuant = KvCacheQuant.Q4_0,
-            mmprojFileBytes = 512L * mib
+            mmprojFileBytes = 512L * mib,
+            autoSafeCap = 32768
         )
-        assertTrue(visionResult.safeRecommendedContext < textResult.safeRecommendedContext)
+        assertTrue(visionResult.safeRecommendedContext < uncappedText.safeRecommendedContext)
         assertTrue(visionResult.warnings.any { it.contains("MTP", ignoreCase = true) })
     }
 
@@ -117,14 +127,23 @@ class ContextBudgetCalculatorTest {
             weightFileBytes = 1100L * mib
         )
 
-        val healthy = ContextBudgetCalculator.calculate(
+        // Default Auto-Safe caps LFM3 at 8192 for safe, instant first launch on 8 GB HyperOS
+        val healthyDefault = ContextBudgetCalculator.calculate(
             metadata = meta,
             availableRamBytes = 3200L * mib,
             selectedKvQuant = KvCacheQuant.Q4_0
         )
-        assertEquals(12_288.0, healthy.kvBytesPerTokenF16, 0.1)
-        assertEquals(32768, healthy.safeRecommendedContext)
-        assertEquals(RamFitBadge.FAST_FIT, healthy.ramFitBadge)
+        assertEquals(12_288.0, healthyDefault.kvBytesPerTokenF16, 0.1)
+        assertEquals(ContextBudgetCalculator.DEFAULT_AUTO_SAFE_CAP, healthyDefault.safeRecommendedContext)
+        assertEquals(RamFitBadge.FAST_FIT, healthyDefault.ramFitBadge)
+
+        val healthyUncapped = ContextBudgetCalculator.calculate(
+            metadata = meta,
+            availableRamBytes = 3200L * mib,
+            selectedKvQuant = KvCacheQuant.Q4_0,
+            autoSafeCap = 32768
+        )
+        assertEquals(32768, healthyUncapped.safeRecommendedContext)
 
         val starved = ContextBudgetCalculator.calculate(
             metadata = meta,

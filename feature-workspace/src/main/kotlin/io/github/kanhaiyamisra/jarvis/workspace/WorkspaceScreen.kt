@@ -18,9 +18,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import java.io.File
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -94,17 +97,20 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kanhaiyamisra.jarvis.common.theme.JarvisColors
 
 /**
- * Self-contained Workspace UI implementing Files | Steps | Terminal tabs
- * aligned with `docs/mockups/05_workspace_files_steps_dark.jpg`.
+ * Full Authentic Official Pi Coding Agent v1.11.0 IDE Workspace:
+ * `Pi Agent | Files | Tree | Live Pi | Config`
  */
 @Composable
 fun WorkspaceScreen(
     projectManager: ProjectManager,
     terminalManager: TerminalSessionManager,
     piClient: PiRpcClient? = null,
+    ecosystem: PiEcosystemManager? = null,
+    rgBinary: File? = null,
+    piCallbacks: PiWorkspaceCallbacks = PiWorkspaceCallbacks(),
     externalSteps: List<WorkspaceStep> = emptyList(),
     initialProjectId: String = ProjectManager.DEFAULT_PROJECT_ID,
-    initialTab: WorkspaceTab = WorkspaceTab.FILES,
+    initialTab: WorkspaceTab = WorkspaceTab.PI_AGENT,
     onProjectChanged: ((String) -> Unit)? = null,
     onOpenChat: (() -> Unit)? = null,
     onBack: (() -> Unit)? = null,
@@ -112,7 +118,7 @@ fun WorkspaceScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var selectedTab by remember { mutableStateOf(initialTab) }
+    var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
     var projects by remember { mutableStateOf<List<ProjectSummary>>(emptyList()) }
     var activeProject by remember { mutableStateOf<ProjectSummary?>(null) }
     var fileTree by remember { mutableStateOf<List<ProjectFileNode>>(emptyList()) }
@@ -125,6 +131,13 @@ fun WorkspaceScreen(
     var showProjectMenu by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
 
+    val resolvedEcosystem = remember(ecosystem, context) {
+        ecosystem ?: PiEcosystemManager(
+            agentDir = File(context.filesDir, "pi-agent-home"),
+            extensionsDir = File(context.filesDir, "pi-agent/extensions")
+        )
+    }
+
     val piStepsState = piClient?.steps?.collectAsStateWithLifecycle()
     val steps = if (piStepsState != null && piStepsState.value.isNotEmpty()) {
         piStepsState.value
@@ -133,6 +146,7 @@ fun WorkspaceScreen(
     }
     val terminalLines by terminalManager.lines.collectAsStateWithLifecycle()
     val terminalRunning by terminalManager.isRunning.collectAsStateWithLifecycle()
+    val terminalPtyMode by terminalManager.isPtyMode.collectAsStateWithLifecycle()
 
     fun refreshWorkspace(targetId: String? = activeProject?.id) {
         val starter = projectManager.ensureStarterProject()
@@ -148,10 +162,6 @@ fun WorkspaceScreen(
 
     LaunchedEffect(initialProjectId) {
         refreshWorkspace(initialProjectId)
-        val project = activeProject
-        if (project != null && !terminalRunning) {
-            terminalManager.start(projectManager.projectDir(project.id))
-        }
     }
 
     val safImportLauncher = rememberLauncherForActivityResult(
@@ -197,7 +207,9 @@ fun WorkspaceScreen(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .safeDrawingPadding()
+            .imePadding()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
         // --- Header Bar ---
         WorkspaceHeaderBar(
@@ -240,18 +252,25 @@ fun WorkspaceScreen(
                 }
                 terminalManager.sendCommand("ls -la")
             },
-            onBack = onBack
+            onBack = onBack ?: onOpenChat
         )
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
-        // --- Segmented Tab Bar ---
+        // --- Authentic Pi IDE Segmented Tab Bar ---
         WorkspaceSegmentedTabs(
             selectedTab = selectedTab,
             stepCount = steps.size,
             terminalRunning = terminalRunning,
-            onOpenChat = onOpenChat,
-            onSelectTab = { selectedTab = it }
+            onOpenChat = null,
+            onSelectTab = { tab ->
+                selectedTab = tab
+                if (tab == WorkspaceTab.TERMINAL && !terminalRunning) {
+                    activeProject?.let { proj ->
+                        terminalManager.start(projectManager.projectDir(proj.id))
+                    }
+                }
+            }
         )
 
         AnimatedVisibility(visible = statusBanner != null) {
@@ -288,11 +307,25 @@ fun WorkspaceScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+
+        val activeRootDir = activeProject?.let { projectManager.projectDir(it.id) }
 
         // --- Active Tab Body ---
         Box(modifier = Modifier.weight(1f)) {
             when (selectedTab) {
+                WorkspaceTab.PI_AGENT -> PiAgentTabContent(
+                    projectRoot = activeRootDir,
+                    ecosystem = resolvedEcosystem,
+                    rgBinary = rgBinary,
+                    callbacks = piCallbacks.copy(
+                        onOpenLivePiTui = {
+                            selectedTab = WorkspaceTab.TERMINAL
+                            activeRootDir?.let { terminalManager.launchLivePiTui(it) }
+                        }
+                    )
+                )
+
                 WorkspaceTab.FILES -> FilesTabContent(
                     fileTree = fileTree,
                     selectedFilePath = selectedFilePath,
@@ -312,22 +345,27 @@ fun WorkspaceScreen(
                             }
                     },
                     onNewFileClick = { showNewFileDialog = true },
-                    onOpenSteps = { selectedTab = WorkspaceTab.STEPS },
+                    onOpenSteps = { selectedTab = WorkspaceTab.TREE_STEPS },
                     onOpenTerminal = { selectedTab = WorkspaceTab.TERMINAL }
                 )
 
-                WorkspaceTab.STEPS -> StepsTabContent(
+                WorkspaceTab.TREE_STEPS -> PiSessionTreeAndStepsTab(
+                    projectRoot = activeRootDir,
+                    ecosystem = resolvedEcosystem,
+                    piClient = piClient,
                     steps = steps,
-                    onClearSteps = if (piClient != null) {
-                        { piClient.clearSteps() }
-                    } else {
-                        null
-                    }
+                    onForkEntry = piCallbacks.onForkFromEntry,
+                    onSwitchSession = piCallbacks.onSwitchSession,
+                    onExportHtml = piCallbacks.onExportHtml
                 )
 
                 WorkspaceTab.TERMINAL -> TerminalTabContent(
                     lines = terminalLines,
                     isRunning = terminalRunning,
+                    isPtyMode = terminalPtyMode,
+                    onLaunchPiTui = {
+                        activeRootDir?.let { terminalManager.launchLivePiTui(it) }
+                    },
                     onSendCommand = { cmd -> terminalManager.sendCommand(cmd) },
                     onInterrupt = { terminalManager.sendInterrupt() },
                     onSendRaw = { raw -> terminalManager.sendRawInput(raw) },
@@ -339,6 +377,12 @@ fun WorkspaceScreen(
                             terminalManager.start(projectManager.projectDir(proj.id))
                         }
                     }
+                )
+
+                WorkspaceTab.CONFIG -> PiConfigTabContent(
+                    projectRoot = activeRootDir,
+                    ecosystem = resolvedEcosystem,
+                    onReloadEcosystem = piCallbacks.onReloadEcosystem
                 )
             }
         }
@@ -457,9 +501,10 @@ private fun WorkspaceHeaderBar(
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     shape = RoundedCornerShape(999.dp),
@@ -479,7 +524,8 @@ private fun WorkspaceHeaderBar(
                         Text(
                             text = "active",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
                         )
                     }
                 }
@@ -558,7 +604,7 @@ private fun WorkspaceHeaderBar(
             modifier = Modifier
                 .clip(RoundedCornerShape(10.dp))
                 .clickable(onClick = onRunClick)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
@@ -567,11 +613,12 @@ private fun WorkspaceHeaderBar(
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(18.dp)
             )
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(3.dp))
             Text(
                 text = "Run",
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.primary
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1
             )
         }
     }
@@ -594,8 +641,10 @@ private fun WorkspaceSegmentedTabs(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
                 .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             if (onOpenChat != null) {
                 TabPill(
@@ -603,13 +652,12 @@ private fun WorkspaceSegmentedTabs(
                     selected = false,
                     showDot = false,
                     dotColor = JarvisColors.TealDark,
-                    onClick = onOpenChat,
-                    modifier = Modifier.weight(1f)
+                    onClick = onOpenChat
                 )
             }
             WorkspaceTab.entries.forEach { tab ->
-                val badge = if (tab == WorkspaceTab.STEPS && stepCount > 0) " ($stepCount)" else ""
-                val showDot = (tab == WorkspaceTab.FILES && selectedTab == tab) ||
+                val badge = if (tab == WorkspaceTab.TREE_STEPS && stepCount > 0) " ($stepCount)" else ""
+                val showDot = (tab == WorkspaceTab.PI_AGENT && selectedTab == tab) ||
                     (tab == WorkspaceTab.TERMINAL && terminalRunning)
                 val dotColor = if (tab == WorkspaceTab.TERMINAL) {
                     JarvisColors.Emerald
@@ -621,8 +669,7 @@ private fun WorkspaceSegmentedTabs(
                     selected = selectedTab == tab,
                     showDot = showDot,
                     dotColor = dotColor,
-                    onClick = { onSelectTab(tab) },
-                    modifier = Modifier.weight(1f)
+                    onClick = { onSelectTab(tab) }
                 )
             }
         }
@@ -645,13 +692,13 @@ private fun TabPill(
             .clip(RoundedCornerShape(999.dp))
             .background(bg)
             .clickable(onClick = onClick)
-            .padding(vertical = 8.dp, horizontal = 8.dp),
+            .padding(vertical = 7.dp, horizontal = 12.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelLarge.copy(
+            style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
             ),
             color = fg,
@@ -659,7 +706,7 @@ private fun TabPill(
             overflow = TextOverflow.Ellipsis
         )
         if (showDot) {
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(5.dp))
             Box(
                 modifier = Modifier
                     .size(6.dp)
@@ -1253,6 +1300,8 @@ private fun UnifiedDiffPreview(diffText: String) {
 private fun TerminalTabContent(
     lines: List<TerminalLine>,
     isRunning: Boolean,
+    isPtyMode: Boolean,
+    onLaunchPiTui: () -> Unit,
     onSendCommand: (String) -> Unit,
     onInterrupt: () -> Unit,
     onSendRaw: (String) -> Unit,
@@ -1287,22 +1336,40 @@ private fun TerminalTabContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Terminal,
                         contentDescription = null,
-                        tint = Color(0xFF9CA3AF),
+                        tint = Color(0xFF5EEAD4),
                         modifier = Modifier.size(16.dp)
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Quick Terminal",
+                        text = if (isPtyMode) "Live Pi PTY" else "BusyBox Shell",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = Color(0xFFF3F4F6),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    Surface(
+                        color = JarvisColors.TealDark.copy(alpha = 0.25f),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, Color(0xFF2DD4BF).copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(onClick = onLaunchPiTui)
+                    ) {
+                        Text(
+                            text = "Pi TUI",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF5EEAD4),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                     TextButton(
                         onClick = onRestart,
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
@@ -1334,18 +1401,20 @@ private fun TerminalTabContent(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     items(lines, key = { it.id }) { line ->
-                        val color = when {
+                        val baseColor = when {
                             line.isError -> Color(0xFFF87171)
                             line.isCommand -> Color(0xFF5EEAD4)
                             else -> Color(0xFFD1D5DB)
                         }
+                        val annotated = remember(line.text, baseColor) {
+                            AnsiTextParser.parse(line.text.ifEmpty { " " }, baseColor)
+                        }
                         Text(
-                            text = line.text.ifEmpty { " " },
+                            text = annotated,
                             style = TextStyle(
                                 fontFamily = FontFamily.Monospace,
-                                fontSize = 12.sp,
-                                lineHeight = 16.sp,
-                                color = color
+                                fontSize = 11.5.sp,
+                                lineHeight = 15.5.sp
                             )
                         )
                     }
@@ -1391,6 +1460,8 @@ private fun TerminalTabContent(
                             if (input.isNotBlank()) {
                                 onSendCommand(input)
                                 input = ""
+                            } else {
+                                onSendRaw("\r")
                             }
                         }
                     ),
@@ -1398,12 +1469,14 @@ private fun TerminalTabContent(
                     decorationBox = { innerTextField ->
                         if (input.isEmpty()) {
                             Text(
-                                text = "Run BusyBox, git, rg, or node…",
+                                text = "Run pi, git, rg, node, or shell commands…",
                                 style = TextStyle(
                                     fontFamily = FontFamily.Monospace,
-                                    fontSize = 13.sp,
+                                    fontSize = 12.5.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         innerTextField()
@@ -1411,8 +1484,12 @@ private fun TerminalTabContent(
                 )
                 IconButton(
                     onClick = {
-                        onSendCommand(input)
-                        input = ""
+                        if (input.isNotBlank()) {
+                            onSendCommand(input)
+                            input = ""
+                        } else {
+                            onSendRaw("\r")
+                        }
                     },
                     modifier = Modifier.size(32.dp)
                 ) {
@@ -1426,26 +1503,36 @@ private fun TerminalTabContent(
             }
         }
 
-        // --- Tactile Accessory Key Bar (matches mockup) ---
+        // --- Tactile Pi TUI Mobile Accessory Key Bar ---
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            AccessoryKey("Tab", Modifier.weight(1f)) {
-                input += "\t"
-                onSendRaw("\t")
-            }
-            AccessoryKey("Ctrl+C", Modifier.weight(1.25f)) {
-                onInterrupt()
-            }
-            AccessoryKey("/", Modifier.weight(0.9f)) { input += "/" }
-            AccessoryKey("-", Modifier.weight(0.9f)) { input += "-" }
-            AccessoryKey("↑", Modifier.weight(0.9f)) {
+            AccessoryKey("Tab", Modifier.width(50.dp)) { onSendRaw("\t") }
+            AccessoryKey("Esc", Modifier.width(50.dp)) { onSendRaw("\u001B") }
+            AccessoryKey("Ctrl+C", Modifier.width(64.dp)) { onInterrupt() }
+            AccessoryKey("Ctrl+O", Modifier.width(64.dp)) { onSendRaw("\u000F") }
+            AccessoryKey("/", Modifier.width(40.dp)) { input += "/" }
+            AccessoryKey("@", Modifier.width(40.dp)) { input += "@" }
+            AccessoryKey("↑", Modifier.width(40.dp)) {
                 val prev = onPreviousHistory()
                 if (prev.isNotEmpty()) input = prev
+                else onSendRaw("\u001B[A")
             }
-            AccessoryKey("↓", Modifier.weight(0.9f)) {
-                input = onNextHistory()
+            AccessoryKey("↓", Modifier.width(40.dp)) {
+                val next = onNextHistory()
+                if (next.isNotEmpty()) input = next
+                else onSendRaw("\u001B[B")
+            }
+            AccessoryKey("Enter", Modifier.width(60.dp)) {
+                if (input.isNotBlank()) {
+                    onSendCommand(input)
+                    input = ""
+                } else {
+                    onSendRaw("\r")
+                }
             }
         }
     }

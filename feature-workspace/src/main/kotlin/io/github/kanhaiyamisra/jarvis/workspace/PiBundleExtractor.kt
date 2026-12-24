@@ -86,7 +86,17 @@ class PiBundleExtractor(
             val extractedWithBusyBox = tryExtractWithBusyBox(staging)
             if (!extractedWithBusyBox) {
                 openBundleAsset().use { raw ->
-                    extractTarGz(raw, staging)
+                    val buffered = BufferedInputStream(raw, 16 * 1024)
+                    buffered.mark(4)
+                    val b0 = buffered.read()
+                    val b1 = buffered.read()
+                    buffered.reset()
+                    val isGzip = (b0 == 0x1F && b1 == 0x8B)
+                    if (isGzip) {
+                        extractTarGz(buffered, staging)
+                    } else {
+                        extractRawTar(buffered, staging)
+                    }
                 }
             }
             File(staging, VERSION_STAMP_FILE).writeText(PI_VERSION, StandardCharsets.UTF_8)
@@ -124,15 +134,27 @@ class PiBundleExtractor(
         val bb = busyBoxBinary ?: return false
         if (!bb.exists() || !bb.canExecute()) return false
 
+        // Always invoke BusyBox via a `busybox` or `tar` symlink (or C++ explicit argv[0]) — never `libbusybox.so`!
+        val binShim = File(filesDir, "runtime/bin/busybox")
+        val tarExec = if (binShim.exists()) binShim else return false
+
         val tempTar = File(filesDir, ".pi-agent-tmp-${System.currentTimeMillis()}.tar.gz")
         return try {
+            val isGzip: Boolean
             openBundleAsset().use { input ->
-                tempTar.outputStream().use { output -> input.copyTo(output) }
+                val bis = BufferedInputStream(input, 16 * 1024)
+                bis.mark(4)
+                val b0 = bis.read()
+                val b1 = bis.read()
+                bis.reset()
+                isGzip = (b0 == 0x1F && b1 == 0x8B)
+                tempTar.outputStream().use { output -> bis.copyTo(output) }
             }
+            val tarFlag = if (isGzip) "-xzf" else "-xf"
             val proc = ProcessBuilder(
-                bb.absolutePath,
+                tarExec.absolutePath,
                 "tar",
-                "-xzf",
+                tarFlag,
                 tempTar.absolutePath,
                 "-C",
                 stagingDir.absolutePath
@@ -191,6 +213,7 @@ class PiBundleExtractor(
         const val PI_VERSION = "1.11.0"
         const val EXTENSIONS_VERSION = "1.11.0-jarvis-ext-1"
         const val BUNDLE_ASSET_PATH = "pi-bundle/pi-agent.tar.gz"
+        const val BUNDLE_ASSET_FALLBACK_PATH = "pi-bundle/pi-agent.tar"
         const val EXTENSIONS_ASSET_DIR = "pi-extensions"
         private const val VERSION_STAMP_FILE = ".jarvis-pi-version"
         private const val EXT_VERSION_STAMP_FILE = ".jarvis-ext-version"
@@ -202,7 +225,10 @@ class PiBundleExtractor(
                 ?: File(context.applicationInfo.nativeLibraryDir, "libbusybox.so").takeIf { it.exists() }
             return PiBundleExtractor(
                 filesDir = context.filesDir,
-                openBundleAsset = { assets.open(BUNDLE_ASSET_PATH) },
+                openBundleAsset = {
+                    runCatching { assets.open(BUNDLE_ASSET_PATH) }
+                        .getOrElse { assets.open(BUNDLE_ASSET_FALLBACK_PATH) }
+                },
                 extensionAssetCopier = { destRoot ->
                     copyAssetTree(assets, EXTENSIONS_ASSET_DIR, destRoot)
                 },
@@ -230,6 +256,12 @@ class PiBundleExtractor(
          * GNU LongName/LongLink, PAX headers, symlinks, executable mode bits, and strict zip-slip checks.
          */
         fun extractTarGz(gzipInputStream: InputStream, targetDir: File) {
+            GZIPInputStream(BufferedInputStream(gzipInputStream)).use { tar ->
+                extractRawTar(tar, targetDir)
+            }
+        }
+
+        fun extractRawTar(tarInputStream: InputStream, targetDir: File) {
             targetDir.mkdirs()
             val canonicalRoot = targetDir.canonicalFile.toPath().normalize()
             val header = ByteArray(TAR_BLOCK_SIZE)
@@ -240,7 +272,7 @@ class PiBundleExtractor(
             var paxPath: String? = null
             var paxLinkPath: String? = null
 
-            GZIPInputStream(BufferedInputStream(gzipInputStream)).use { tar ->
+            BufferedInputStream(tarInputStream).use { tar ->
                 while (true) {
                     val read = readFullyOrEof(tar, header, TAR_BLOCK_SIZE)
                     if (read == 0 || isAllZero(header)) break

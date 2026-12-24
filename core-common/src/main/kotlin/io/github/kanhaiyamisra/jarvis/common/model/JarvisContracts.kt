@@ -12,6 +12,7 @@ enum class AppMode(val label: String) {
 
 @Serializable
 enum class Qwen4bVariant(val label: String) {
+    TEXT_ONLY("Text-Only (Fast)"),
     MTP_SPEED("MTP Speed"),
     VISION("Vision + mmproj")
 }
@@ -310,7 +311,15 @@ data class JarvisPreferences(
     val voiceSttEngine: String = "builtin", // "builtin" or installed pack id
     val voiceTtsEngine: String = "builtin",
     val activeProjectId: String = "default-workspace",
-    val safFolderUri: String = ""
+    val safFolderUri: String = "",
+    // v1.0.2: per-model Vision toggle (when ID is in set, run Text-Only without --mmproj)
+    val visionDisabledModelIds: Set<String> = emptySet(),
+    // v1.0.2: on-device C++ auto-tuner saved profile (0 = use SM4450 default topology plan)
+    val tunedDecodeThreads: Int = 0,
+    val tunedBatchThreads: Int = 0,
+    val tunedUbatchSize: Int = 256,
+    val lastBenchSummary: String = "",
+    val piApprovalMode: Boolean = false
 ) {
     /**
      * Generates Pi's personal AGENTS.md profile synced seamlessly with onboarding choices.

@@ -78,13 +78,16 @@ import io.github.kanhaiyamisra.jarvis.common.model.JarvisPreferences
 import io.github.kanhaiyamisra.jarvis.common.runtime.ApprovalDecision
 import io.github.kanhaiyamisra.jarvis.common.runtime.PendingApproval
 import io.github.kanhaiyamisra.jarvis.common.theme.JarvisColors
+import io.github.kanhaiyamisra.jarvis.engine.EngineState
 import io.github.kanhaiyamisra.jarvis.settings.ImagePreprocessor
+import io.github.kanhaiyamisra.jarvis.workspace.EngineDiagnosticErrorCard
 import java.util.Locale
 
 @Composable
 fun HomeChatScreen(
     prefs: JarvisPreferences,
     chatState: ChatUiState,
+    engineState: EngineState = EngineState.Idle,
     pendingApprovals: List<PendingApproval>,
     attachedImages: List<Uri>,
     composerText: String,
@@ -94,6 +97,10 @@ fun HomeChatScreen(
     onToggleWebSearch: () -> Unit,
     onToggleOfflineOnly: () -> Unit,
     onToggleDeepThink: () -> Unit,
+    onLoadActiveModel: () -> Unit = {},
+    onOffloadEngine: () -> Unit = {},
+    onRetryEngine: () -> Unit = {},
+    onFallback4096: () -> Unit = {},
     onSend: () -> Unit,
     onStop: () -> Unit,
     onPickGalleryImages: () -> Unit,
@@ -106,6 +113,7 @@ fun HomeChatScreen(
     onOpenSettings: () -> Unit,
     onApprovalDecision: (String, ApprovalDecision) -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val listState = rememberLazyListState()
     var showAttachMenu by remember { mutableStateOf(false) }
     var showDrawerMenu by remember { mutableStateOf(false) }
@@ -198,7 +206,7 @@ fun HomeChatScreen(
                 }
             }
 
-            // Status pills strip: active model + context + tok/s + Web Search / Offline toggle
+            // Persistent Active Engine Pill: live RAM residency, Load/Offload, TTFT/Prefill/Decode + Web Search toggle
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -207,10 +215,43 @@ fun HomeChatScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val (engDotColor, engSummary, isLoaded) = when (engineState) {
+                    is EngineState.Ready -> {
+                        val t = engineState.telemetry
+                        val metrics = buildList {
+                            add("${engineState.loadedRssMb} MB")
+                            if (t.ttftMs != null) add("${t.ttftMs}ms TTFT")
+                            if (t.prefillTps != null) add(String.format(Locale.US, "P:%.0f", t.prefillTps))
+                            if (t.decodeTps != null) add(String.format(Locale.US, "%.1f t/s", t.decodeTps))
+                            if (engineState.contextSize > 0) add("${t.ctxUsed}/${engineState.contextSize}")
+                        }.joinToString(" · ")
+                        Triple(JarvisColors.Emerald, "Loaded: ${engineState.modelName} · $metrics", true)
+                    }
+                    is EngineState.Starting -> Triple(
+                        JarvisColors.Amber,
+                        "${engineState.stage}… (${engineState.elapsedMs / 1000}s)",
+                        false
+                    )
+                    is EngineState.Error -> Triple(
+                        JarvisColors.Red,
+                        "Engine error · tap Retry",
+                        false
+                    )
+                    else -> Triple(
+                        MaterialTheme.colorScheme.outline,
+                        "Unloaded · 0 MB · ${chatState.activeModelLabel}",
+                        false
+                    )
+                }
+
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isLoaded) JarvisColors.Emerald.copy(alpha = 0.5f)
+                        else MaterialTheme.colorScheme.outlineVariant
+                    ),
                     modifier = Modifier.clickable { onOpenStore() }
                 ) {
                     Row(
@@ -222,15 +263,48 @@ fun HomeChatScreen(
                             modifier = Modifier
                                 .size(7.dp)
                                 .clip(CircleShape)
-                                .background(JarvisColors.Emerald)
+                                .background(engDotColor)
                         )
-                        val tpsText = chatState.lastTokensPerSec?.let {
-                            " · " + String.format(Locale.US, "%.1f t/s", it)
-                        }.orEmpty()
                         Text(
-                            text = "${chatState.activeModelLabel} · ${chatState.activeContextLabel}$tpsText",
+                            text = engSummary,
                             style = MaterialTheme.typography.labelSmall,
                             maxLines = 1
+                        )
+                    }
+                }
+
+                if (isLoaded) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = JarvisColors.Amber.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, JarvisColors.Amber.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { onOffloadEngine() }
+                    ) {
+                        Text(
+                            text = "Offload",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = JarvisColors.Amber,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                } else if (engineState !is EngineState.Starting) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { onLoadActiveModel() }
+                    ) {
+                        Text(
+                            text = "Load",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
                 }
@@ -275,6 +349,28 @@ fun HomeChatScreen(
                 }
             }
 
+            // Actionable Engine Error Card (zero silent hangs!)
+            if (engineState is EngineState.Error) {
+                Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+                    EngineDiagnosticErrorCard(
+                        errorMessage = engineState.message,
+                        logs = engineState.recentLogs,
+                        onRetry = onRetryEngine,
+                        onFallback4096 = onFallback4096,
+                        onCopy = {
+                            val clip = context.getSystemService(android.content.ClipboardManager::class.java)
+                            val diag = buildString {
+                                appendLine("Jarvis Engine Error: ${engineState.message}")
+                                engineState.exitCode?.let { appendLine("ExitCode: $it") }
+                                engineState.signalName?.let { appendLine("Signal: $it") }
+                                engineState.recentLogs.forEach { appendLine(it) }
+                            }
+                            clip?.setPrimaryClip(android.content.ClipData.newPlainText("Jarvis Diagnostics", diag))
+                        }
+                    )
+                }
+            }
+
             // Chat stream + Inline Approval Cards
             LazyColumn(
                 state = listState,
@@ -313,11 +409,7 @@ fun HomeChatScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = if (prefs.appMode == AppMode.WORKSPACE) {
-                                    "Official Pi v1.11.0 · Free Web Search · Local or Cloud"
-                                } else {
-                                    "Offline-first Assistant · Instant device actions · Zero cloud required"
-                                },
+                                text = "Offline-first Assistant · Instant device actions · Zero cloud required",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

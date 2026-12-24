@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Cross-compiles upstream ggml-org/llama.cpp (pinned b13648) as a portable,
-# 16 KB ELF page-aligned Android arm64-v8a llama-server executable with KleidiAI.
+# Cross-compiles upstream ggml-org/llama.cpp (pinned b13648) tuned specifically for
+# Poco M6 Plus 5G / SM4450 (2x Cortex-A78 + 6x Cortex-A55, ARMv8.2-A + fp16 + dotprod, NO i8mm/sve)
+# with thin LTO, ARM KleidiAI runtime-dispatched kernels, and 16 KB ELF page alignment.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -38,10 +39,12 @@ fi
 ACTUAL_SHA="$(git -C "$SRC_DIR" rev-parse HEAD)"
 echo "==> llama.cpp HEAD: ${ACTUAL_SHA}"
 
-# NOTE: Do NOT pass global -march=armv8.7a or +i8mm! Poco M6 Plus 5G (SM4450)
-# uses Cortex-A78 + Cortex-A55 (ARMv8.2-a + dotprod + fp16, NO i8mm).
-# GGML_CPU_KLEIDIAI=ON enables runtime-dispatched Arm microkernels safely.
+# SM4450-EXACT BASELINE: armv8.2-a+fp16+dotprod (NO global +i8mm / +sve / +sme!).
+# GGML_CPU_KLEIDIAI=ON retains getauxval(AT_HWCAP/AT_HWCAP2)-guarded runtime dispatch
+# so modern Armv9 phones still get i8mm/sme while Cortex-A78 never hits SIGILL.
 LINKER_16K="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384"
+OPT_FLAGS="-O3 -fomit-frame-pointer -funroll-loops -DNDEBUG"
+LTO_FLAG="${JARVIS_LLAMA_LTO:--flto=thin}"
 
 cmake -S "$SRC_DIR" -B "$BUILD_DIR" \
   -DCMAKE_TOOLCHAIN_FILE="${ANDROID_NDK}/build/cmake/android.toolchain.cmake" \
@@ -49,12 +52,16 @@ cmake -S "$SRC_DIR" -B "$BUILD_DIR" \
   -DANDROID_PLATFORM=android-28 \
   -DANDROID_STL=c++_static \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_EXE_LINKER_FLAGS="${LINKER_16K}" \
-  -DCMAKE_SHARED_LINKER_FLAGS="${LINKER_16K}" \
+  -DCMAKE_C_FLAGS_RELEASE="${OPT_FLAGS} ${LTO_FLAG}" \
+  -DCMAKE_CXX_FLAGS_RELEASE="${OPT_FLAGS} ${LTO_FLAG}" \
+  -DCMAKE_EXE_LINKER_FLAGS="${LINKER_16K} ${LTO_FLAG}" \
+  -DCMAKE_SHARED_LINKER_FLAGS="${LINKER_16K} ${LTO_FLAG}" \
   -DBUILD_SHARED_LIBS=OFF \
   -DGGML_NATIVE=OFF \
   -DGGML_OPENMP=OFF \
   -DGGML_LLAMAFILE=OFF \
+  -DGGML_CPU_AARCH64=ON \
+  -DGGML_CPU_ARM_ARCH=armv8.2-a+fp16+dotprod \
   -DGGML_CPU_KLEIDIAI=ON \
   -DLLAMA_OPENSSL=OFF \
   -DLLAMA_BUILD_COMMON=ON \
@@ -68,7 +75,7 @@ cmake -S "$SRC_DIR" -B "$BUILD_DIR" \
   -DLLAMA_BUILD_COMMIT="${ACTUAL_SHA:0:9}"
 
 NPROC="$(nproc 2>/dev/null || echo 4)"
-echo "==> Building llama-server target with -j${NPROC}"
+echo "==> Building SM4450-tuned llama-server target with -j${NPROC}"
 cmake --build "$BUILD_DIR" --config Release --target llama-server -j"${NPROC}"
 
 SERVER_BIN="$(find "$BUILD_DIR" -type f -name "llama-server" | head -n 1)"
@@ -87,4 +94,4 @@ cp -f "$SERVER_BIN" "${OUT_LIB_DIR}/libllama-server.so"
 chmod 0755 "${OUT_LIB_DIR}/libllama-server.so"
 
 ls -lh "${OUT_LIB_DIR}/libllama-server.so"
-echo "==> Built & stripped libllama-server.so successfully (static c++_static, KleidiAI, 16 KB aligned)"
+echo "==> Built & stripped SM4450 libllama-server.so (armv8.2-a+fp16+dotprod, LTO, KleidiAI, 16 KB aligned)"

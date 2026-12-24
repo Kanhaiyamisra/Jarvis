@@ -46,7 +46,10 @@ data class PiClientConfig(
     val modelTarget: PiModelTarget,
     val deviceBridgeUrl: String = "",
     val deviceBridgeToken: String = "",
-    val cloudApiKey: String = ""
+    val cloudApiKey: String = "",
+    val sessionDir: File? = null,
+    val continueSession: Boolean = false,
+    val customExtensions: List<File> = emptyList()
 )
 
 /**
@@ -74,6 +77,9 @@ class PiRpcClient(
     @Volatile
     private var lastStderrSnippet: String = ""
 
+    @Volatile
+    private var lastConfig: PiClientConfig? = null
+
     private val _connectionState = MutableStateFlow(PiConnectionState.STOPPED)
     val connectionState: StateFlow<PiConnectionState> = _connectionState.asStateFlow()
 
@@ -88,6 +94,15 @@ class PiRpcClient(
 
     private val _steps = MutableStateFlow<List<WorkspaceStep>>(emptyList())
     val steps: StateFlow<List<WorkspaceStep>> = _steps.asStateFlow()
+
+    private val _isCompacting = MutableStateFlow(false)
+    val isCompacting: StateFlow<Boolean> = _isCompacting.asStateFlow()
+
+    private val _sessionName = MutableStateFlow("")
+    val sessionName: StateFlow<String> = _sessionName.asStateFlow()
+
+    private val _slashCommands = MutableStateFlow<List<PiSlashCommandInfo>>(BUILTIN_SLASH_COMMANDS)
+    val slashCommands: StateFlow<List<PiSlashCommandInfo>> = _slashCommands.asStateFlow()
 
     val isAlive: Boolean
         get() = process?.isAlive == true
@@ -120,7 +135,16 @@ class PiRpcClient(
                     add(config.bundlePaths.piCliJs.absolutePath)
                     add("--mode")
                     add("rpc")
-                    add("--no-session")
+                    if (config.sessionDir != null) {
+                        config.sessionDir.mkdirs()
+                        add("--session-dir")
+                        add(config.sessionDir.absolutePath)
+                        if (config.continueSession) {
+                            add("--continue")
+                        }
+                    } else {
+                        add("--no-session")
+                    }
                     if (config.bundlePaths.webExtensionEntry.exists()) {
                         add("-e")
                         add(config.bundlePaths.webExtensionEntry.absolutePath)
@@ -128,6 +152,12 @@ class PiRpcClient(
                     if (config.bundlePaths.deviceToolsExtensionEntry.exists()) {
                         add("-e")
                         add(config.bundlePaths.deviceToolsExtensionEntry.absolutePath)
+                    }
+                    for (ext in config.customExtensions) {
+                        if (ext.exists()) {
+                            add("-e")
+                            add(ext.absolutePath)
+                        }
                     }
                     if (config.modelTarget.providerId.isNotBlank()) {
                         add("--provider")
@@ -138,6 +168,7 @@ class PiRpcClient(
                         add(config.modelTarget.modelId)
                     }
                 }
+                lastConfig = config
 
                 val env = buildProcessEnvironment(runtimeManager, config)
                 val pb = ProcessBuilder(cmd)
@@ -301,6 +332,121 @@ class PiRpcClient(
 
     suspend fun getState(timeoutMs: Long = 10_000L): Result<PiRpcRecord.Response> = runCatching {
         sendCommand(buildJsonObject { put("type", "get_state") }, timeoutMs)
+    }
+
+    suspend fun compact(customInstructions: String? = null, timeoutMs: Long = 60_000L): Result<PiRpcRecord.Response> = runCatching {
+        _isCompacting.value = true
+        try {
+            sendCommand(
+                buildJsonObject {
+                    put("type", "compact")
+                    if (!customInstructions.isNullOrBlank()) {
+                        put("customInstructions", customInstructions.trim())
+                    }
+                },
+                timeoutMs
+            )
+        } finally {
+            _isCompacting.value = false
+        }
+    }
+
+    suspend fun getTree(timeoutMs: Long = 15_000L): Result<PiRpcRecord.Response> = runCatching {
+        sendCommand(buildJsonObject { put("type", "get_tree") }, timeoutMs)
+    }
+
+    suspend fun fork(entryId: String, timeoutMs: Long = 15_000L): Result<PiRpcRecord.Response> = runCatching {
+        sendCommand(
+            buildJsonObject {
+                put("type", "fork")
+                put("entryId", entryId)
+            },
+            timeoutMs
+        )
+    }
+
+    suspend fun getSessionStats(timeoutMs: Long = 10_000L): Result<PiRpcRecord.Response> = runCatching {
+        sendCommand(buildJsonObject { put("type", "get_session_stats") }, timeoutMs)
+    }
+
+    suspend fun setSessionName(name: String, timeoutMs: Long = 10_000L): Result<PiRpcRecord.Response> = runCatching {
+        val resp = sendCommand(
+            buildJsonObject {
+                put("type", "set_session_name")
+                put("name", name.trim())
+            },
+            timeoutMs
+        )
+        if (resp.success) _sessionName.value = name.trim()
+        resp
+    }
+
+    suspend fun switchSession(sessionPath: String, timeoutMs: Long = 15_000L): Result<PiRpcRecord.Response> = runCatching {
+        clearSteps()
+        sendCommand(
+            buildJsonObject {
+                put("type", "switch_session")
+                put("sessionPath", sessionPath)
+            },
+            timeoutMs
+        )
+    }
+
+    suspend fun exportHtml(outputPath: String? = null, timeoutMs: Long = 20_000L): Result<PiRpcRecord.Response> = runCatching {
+        sendCommand(
+            buildJsonObject {
+                put("type", "export_html")
+                if (!outputPath.isNullOrBlank()) put("outputPath", outputPath)
+            },
+            timeoutMs
+        )
+    }
+
+    suspend fun getCommands(timeoutMs: Long = 10_000L): Result<List<PiSlashCommandInfo>> = runCatching {
+        val resp = sendCommand(buildJsonObject { put("type", "get_commands") }, timeoutMs)
+        val merged = BUILTIN_SLASH_COMMANDS.toMutableList()
+        val arr = resp.data?.let {
+            runCatching { (it as? JsonObject)?.get("commands") as? kotlinx.serialization.json.JsonArray }.getOrNull()
+        }
+        arr?.forEach { el ->
+            val o = runCatching { el as? JsonObject }.getOrNull() ?: return@forEach
+            val n = o["name"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+            val d = o["description"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val src = o["source"]?.jsonPrimitive?.contentOrNull ?: "extension"
+            if (merged.none { it.name == n }) {
+                merged += PiSlashCommandInfo(n, d.ifBlank { "$src command" }, src)
+            }
+        }
+        _slashCommands.value = merged
+        merged
+    }
+
+    suspend fun clearQueue(timeoutMs: Long = 10_000L): Result<PiRpcRecord.Response> = runCatching {
+        sendCommand(buildJsonObject { put("type", "clear_queue") }, timeoutMs)
+    }
+
+    suspend fun bash(command: String, excludeFromContext: Boolean = false, timeoutMs: Long = 60_000L): Result<PiRpcRecord.Response> = runCatching {
+        sendCommand(
+            buildJsonObject {
+                put("type", "bash")
+                put("command", command)
+                put("excludeFromContext", excludeFromContext)
+            },
+            timeoutMs
+        )
+    }
+
+    suspend fun abortBash(timeoutMs: Long = 10_000L): Result<PiRpcRecord.Response> = runCatching {
+        sendCommand(buildJsonObject { put("type", "abort_bash") }, timeoutMs)
+    }
+
+    suspend fun reloadWithCurrentConfig(updatedExtensions: List<File>? = null): Result<Unit> {
+        val cfg = lastConfig ?: return Result.failure(IllegalStateException("Pi is not configured yet"))
+        val next = cfg.copy(
+            continueSession = cfg.sessionDir != null,
+            customExtensions = updatedExtensions ?: cfg.customExtensions
+        )
+        return start(next)
     }
 
     fun clearSteps() {
@@ -467,6 +613,10 @@ class PiRpcClient(
                     PiStreamEvent.ExtensionError(record.extensionPath, record.eventName, record.error)
                 )
             }
+            is PiRpcRecord.CompactionEvent -> {
+                _isCompacting.value = record.running
+                _events.tryEmit(PiStreamEvent.CompactionEvent(record.running, record.summary))
+            }
             is PiRpcRecord.AgentEnd -> {
                 _events.tryEmit(PiStreamEvent.AgentEnd(record.willRetry))
             }
@@ -562,6 +712,20 @@ class PiRpcClient(
     }
 
     companion object {
+        val BUILTIN_SLASH_COMMANDS: List<PiSlashCommandInfo> = listOf(
+            PiSlashCommandInfo("tree", "Open visual Session Branch Tree & jump to any node", "builtin"),
+            PiSlashCommandInfo("fork", "Fork session from a prior message", "builtin"),
+            PiSlashCommandInfo("compact", "Compact session context to free tokens", "builtin"),
+            PiSlashCommandInfo("resume", "List and resume past JSONL Pi sessions", "builtin"),
+            PiSlashCommandInfo("sessions", "Browse, rename, or switch project sessions", "builtin"),
+            PiSlashCommandInfo("name", "Rename the active Pi session", "builtin"),
+            PiSlashCommandInfo("new", "Start a fresh Pi session", "builtin"),
+            PiSlashCommandInfo("model", "Switch active local or cloud model/provider", "builtin"),
+            PiSlashCommandInfo("thinking", "Set thinking level (off/minimal/low/medium/high)", "builtin"),
+            PiSlashCommandInfo("reload", "Hot-reload extensions, skills, prompts & AGENTS.md", "builtin"),
+            PiSlashCommandInfo("export", "Export current Pi session to shareable HTML", "builtin")
+        )
+
         fun buildProcessEnvironment(
             runtimeManager: RuntimeManager,
             config: PiClientConfig

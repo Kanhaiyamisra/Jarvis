@@ -26,3 +26,4 @@ feature-assistant/src/main/assets/kws/*
 feature-workspace/src/main/assets/pi-bundle/pi-agent.tar.gz
 .runtime-cache/
 .llama-build/
+.jarvis-engine-build/

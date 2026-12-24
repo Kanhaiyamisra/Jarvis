@@ -70,6 +70,12 @@ class PreferencesRepository(private val context: Context) {
         val SAF_FOLDER_URI = stringPreferencesKey("saf_folder_uri")
         val INSTALLED_MODELS_JSON = stringPreferencesKey("installed_models_json")
         val INSTALLED_VOICE_PACKS = stringSetPreferencesKey("installed_voice_packs")
+        val VISION_DISABLED_IDS = stringSetPreferencesKey("vision_disabled_model_ids")
+        val TUNED_DECODE_THREADS = intPreferencesKey("tuned_decode_threads")
+        val TUNED_BATCH_THREADS = intPreferencesKey("tuned_batch_threads")
+        val TUNED_UBATCH_SIZE = intPreferencesKey("tuned_ubatch_size")
+        val LAST_BENCH_SUMMARY = stringPreferencesKey("last_bench_summary")
+        val PI_APPROVAL_MODE = booleanPreferencesKey("pi_approval_mode")
     }
 
     val preferencesFlow: Flow<JarvisPreferences> = context.jarvisDataStore.data.map { p ->
@@ -110,7 +116,13 @@ class PreferencesRepository(private val context: Context) {
             voiceSttEngine = p[Keys.VOICE_STT] ?: "builtin",
             voiceTtsEngine = p[Keys.VOICE_TTS] ?: "builtin",
             activeProjectId = p[Keys.ACTIVE_PROJECT] ?: "default-workspace",
-            safFolderUri = p[Keys.SAF_FOLDER_URI] ?: ""
+            safFolderUri = p[Keys.SAF_FOLDER_URI] ?: "",
+            visionDisabledModelIds = p[Keys.VISION_DISABLED_IDS] ?: emptySet(),
+            tunedDecodeThreads = p[Keys.TUNED_DECODE_THREADS] ?: 0,
+            tunedBatchThreads = p[Keys.TUNED_BATCH_THREADS] ?: 0,
+            tunedUbatchSize = p[Keys.TUNED_UBATCH_SIZE] ?: 256,
+            lastBenchSummary = p[Keys.LAST_BENCH_SUMMARY] ?: "",
+            piApprovalMode = p[Keys.PI_APPROVAL_MODE] ?: false
         )
     }
 
@@ -201,6 +213,17 @@ class PreferencesRepository(private val context: Context) {
         fun voiceTtsEngine(v: String) { p[Keys.VOICE_TTS] = v }
         fun activeProjectId(v: String) { p[Keys.ACTIVE_PROJECT] = v }
         fun safFolderUri(v: String) { p[Keys.SAF_FOLDER_URI] = v }
+        fun visionDisabledModelIds(v: Set<String>) { p[Keys.VISION_DISABLED_IDS] = v }
+        fun setModelVisionDisabled(modelId: String, disabled: Boolean) {
+            val cur = (p[Keys.VISION_DISABLED_IDS] ?: emptySet()).toMutableSet()
+            if (disabled) cur += modelId else cur -= modelId
+            p[Keys.VISION_DISABLED_IDS] = cur
+        }
+        fun tunedDecodeThreads(v: Int) { p[Keys.TUNED_DECODE_THREADS] = v.coerceAtLeast(0) }
+        fun tunedBatchThreads(v: Int) { p[Keys.TUNED_BATCH_THREADS] = v.coerceAtLeast(0) }
+        fun tunedUbatchSize(v: Int) { p[Keys.TUNED_UBATCH_SIZE] = v.coerceIn(64, 1024) }
+        fun lastBenchSummary(v: String) { p[Keys.LAST_BENCH_SUMMARY] = v }
+        fun piApprovalMode(v: Boolean) { p[Keys.PI_APPROVAL_MODE] = v }
     }
 
     private inline fun <reified T : Enum<T>> enumOrDefault(raw: String?, default: T): T =

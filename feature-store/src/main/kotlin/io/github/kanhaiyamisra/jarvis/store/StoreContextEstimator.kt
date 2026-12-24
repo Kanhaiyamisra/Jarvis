@@ -34,7 +34,7 @@ object StoreContextEstimator {
 
         val (metadata, mmprojBytes) = if (installed != null && installed.blockCount > 0) {
             val activeMmproj = when {
-                spec.id == HuggingFaceApiClient.QWEN4B_ID && qwen4bVariant == Qwen4bVariant.MTP_SPEED -> 0L
+                spec.id == HuggingFaceApiClient.QWEN4B_ID && qwen4bVariant != Qwen4bVariant.VISION -> 0L
                 spec.id == HuggingFaceApiClient.QWEN4B_ID && qwen4bVariant == Qwen4bVariant.VISION ->
                     installed.mmprojSizeBytes.takeIf { it > 0L } ?: spec.mmprojSizeBytes
                 else -> installed.mmprojSizeBytes
@@ -42,7 +42,7 @@ object StoreContextEstimator {
             installedToMetadata(installed) to activeMmproj
         } else {
             curatedToMetadata(spec, qwen4bVariant, useAltQuant) to when {
-                spec.id == HuggingFaceApiClient.QWEN4B_ID && qwen4bVariant == Qwen4bVariant.MTP_SPEED -> 0L
+                spec.id == HuggingFaceApiClient.QWEN4B_ID && qwen4bVariant != Qwen4bVariant.VISION -> 0L
                 spec.id == HuggingFaceApiClient.QWEN4B_ID && qwen4bVariant == Qwen4bVariant.VISION -> spec.mmprojSizeBytes
                 else -> spec.mmprojSizeBytes
             }
@@ -91,7 +91,7 @@ object StoreContextEstimator {
         useAltQuant: Boolean
     ): GgufModelMetadata {
         val weightBytes = when {
-            spec.id == HuggingFaceApiClient.QWEN4B_ID && qwen4bVariant == Qwen4bVariant.VISION -> 2740L * MB
+            spec.id == HuggingFaceApiClient.QWEN4B_ID && qwen4bVariant != Qwen4bVariant.MTP_SPEED -> 2740L * MB
             spec.id == "nanbeige4.3-3b" && useAltQuant -> 2570L * MB
             else -> spec.approxSizeBytes
         }

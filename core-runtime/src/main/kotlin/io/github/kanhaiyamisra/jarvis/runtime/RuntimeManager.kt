@@ -58,6 +58,42 @@ class RuntimeManager(
             replaceSymlink(gitRemoteHttp, File(gitExecDir, "git-remote-http"))
             replaceSymlink(gitRemoteHttp, File(gitExecDir, "git-remote-https"))
         }
+
+        // Install `pi` CLI wrapper script so typing `pi` or `pi --version` works inside the shell.
+        installPiWrapperScript()
+    }
+
+    fun installPiWrapperScript(
+        piCliJsPath: String? = null,
+        agentDirPath: String? = null,
+        nodeModulesPath: String? = null
+    ) {
+        binDir.mkdirs()
+        val filesDir = runtimeRootDir.parentFile ?: runtimeRootDir
+        val resolvedCli = piCliJsPath
+            ?: File(filesDir, "pi-agent/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js").absolutePath
+        val resolvedNodeModules = nodeModulesPath
+            ?: File(filesDir, "pi-agent/node_modules").absolutePath
+        val resolvedAgentDir = agentDirPath
+            ?: File(filesDir, "pi-agent-home").absolutePath
+        val nodeBin = File(nativeLibraryDir, "libnode.so").absolutePath
+        val ashBin = File(binDir, "ash").absolutePath
+        val wrapper = File(binDir, "pi")
+        val content = buildString {
+            appendLine("#!$ashBin")
+            appendLine("export LD_LIBRARY_PATH=\"${nativeLibraryDir.absolutePath}\"")
+            appendLine("export NODE_PATH=\"$resolvedNodeModules\"")
+            appendLine("export PI_CODING_AGENT_DIR=\"$resolvedAgentDir\"")
+            appendLine("export PI_OFFLINE=\"\${PI_OFFLINE:-1}\"")
+            appendLine("export PI_SKIP_VERSION_CHECK=1")
+            appendLine("if [ ! -f \"$resolvedCli\" ]; then")
+            appendLine("  echo \"Jarvis Pi bundle not extracted yet. Open Workspace -> Pi Agent first.\" >&2")
+            appendLine("  exit 1")
+            appendLine("fi")
+            appendLine("exec \"$nodeBin\" --max-old-space-size=256 \"$resolvedCli\" \"\$@\"")
+        }
+        wrapper.writeText(content)
+        wrapper.setExecutable(true, false)
     }
 
     fun environment(baseEnv: Map<String, String> = System.getenv()): Map<String, String> =
@@ -72,7 +108,7 @@ class RuntimeManager(
         )
 
     /**
-     * Runs live version/health checks for all bundled Phase 1 executables.
+     * Runs live version/health checks for all bundled executables.
      */
     suspend fun runSelfTest(timeoutSeconds: Long = 10L): List<RuntimeCheckResult> =
         withContext(Dispatchers.IO) {
@@ -106,7 +142,14 @@ class RuntimeManager(
 
         val startMs = System.currentTimeMillis()
         return try {
-            val cmd = listOf(binary.absolutePath) + spec.selfTestArgs
+            // Invoke BusyBox via its `bin/busybox` symlink so argv[0] is "busybox" (never "libbusybox.so")!
+            val execPath = if (spec.id == "busybox") {
+                val shim = File(binDir, "busybox")
+                if (shim.exists()) shim.absolutePath else binary.absolutePath
+            } else {
+                binary.absolutePath
+            }
+            val cmd = listOf(execPath) + spec.selfTestArgs
             val pb = ProcessBuilder(cmd)
                 .directory(homeDir)
                 .redirectErrorStream(true)

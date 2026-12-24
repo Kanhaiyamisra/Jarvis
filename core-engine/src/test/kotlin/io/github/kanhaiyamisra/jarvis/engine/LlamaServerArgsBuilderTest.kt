@@ -92,6 +92,63 @@ class LlamaServerArgsBuilderTest {
         LlamaServerArgsBuilder.build("/lib/libllama-server.so", cfg)
     }
 
+    @Test
+    fun emitsSm4450BatchingPrefixCachePriorityAndTunedOverrides() {
+        val cfg = ServerLaunchConfig(
+            modelFile = File("/models/LFM3-1.7B-Q4_K_M.gguf"),
+            contextSize = 8192,
+            overrideDecodeThreads = 3,
+            overrideBatchThreads = 6,
+            batchSize = 512,
+            ubatchSize = 256,
+            cacheReuseTokens = 256,
+            slotPromptSimilarity = 0.5f,
+            priorityLevel = 2,
+            topology = sm4450
+        )
+        val args = LlamaServerArgsBuilder.build("/lib/libllama-server.so", cfg)
+        assertEquals("512", argValue(args, "-b"))
+        assertEquals("256", argValue(args, "-ub"))
+        assertEquals("3", argValue(args, "-t"))
+        assertEquals("6", argValue(args, "-tb"))
+        assertEquals("2", argValue(args, "--prio"))
+        assertEquals("0.50", argValue(args, "--slot-prompt-similarity"))
+        assertEquals("256", argValue(args, "--cache-reuse"))
+    }
+
+    @Test
+    fun omitsCacheReuseWhenMmprojIsActive() {
+        val cfg = ServerLaunchConfig(
+            modelFile = File("/models/LFM3-VL-2B-Q4_K_M.gguf"),
+            mmprojFile = File("/models/mmproj-LFM3-VL-2B-BF16.gguf"),
+            cacheReuseTokens = 256,
+            topology = sm4450
+        )
+        val args = LlamaServerArgsBuilder.build("/lib/libllama-server.so", cfg)
+        assertFalse(args.contains("--cache-reuse"))
+        assertEquals("/models/mmproj-LFM3-VL-2B-BF16.gguf", argValue(args, "--mmproj"))
+    }
+
+    @Test
+    fun recommendsQ8ForSmallModelsBelow16kAndQ4ForLargerOrLongContext() {
+        val mb = 1024L * 1024L
+        assertEquals(KvCacheQuant.Q8_0, LlamaServerArgsBuilder.recommendedKvQuantFor(1100L * mb, 8192))
+        assertEquals(KvCacheQuant.Q4_0, LlamaServerArgsBuilder.recommendedKvQuantFor(1100L * mb, 16384))
+        assertEquals(KvCacheQuant.Q4_0, LlamaServerArgsBuilder.recommendedKvQuantFor(2830L * mb, 8192))
+    }
+
+    @Test
+    fun nativeEngineDecodesSignalsAndSanitizesMalformedToolJson() {
+        assertTrue(JarvisNativeEngine.describeExitCode(132).contains("SIGILL"))
+        assertTrue(JarvisNativeEngine.describeExitCode(137).contains("SIGKILL"))
+        assertTrue(JarvisNativeEngine.describeExitCode(127).contains("not found", ignoreCase = true))
+
+        val fenced = "```json\n{\"name\": \"read\", \"args\": {\"path\": \"app.js\",},}\n```"
+        val clean = JarvisNativeEngine.sanitizeToolCallJsonJvm(fenced)
+        assertEquals("{\"name\": \"read\", \"args\": {\"path\": \"app.js\"}}", clean)
+        assertEquals("", JarvisNativeEngine.sanitizeToolCallJsonJvm("plain prose with no json"))
+    }
+
     private fun argValue(args: List<String>, flag: String): String {
         val idx = args.indexOf(flag)
         assertTrue("Expected flag $flag in $args", idx >= 0 && idx + 1 < args.size)

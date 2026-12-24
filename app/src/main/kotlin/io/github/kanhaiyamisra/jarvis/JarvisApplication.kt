@@ -27,6 +27,7 @@ import io.github.kanhaiyamisra.jarvis.runtime.RuntimeManager
 import io.github.kanhaiyamisra.jarvis.store.LocalGgufImporter
 import io.github.kanhaiyamisra.jarvis.store.ModelDownloadManager
 import io.github.kanhaiyamisra.jarvis.workspace.PiBundleExtractor
+import io.github.kanhaiyamisra.jarvis.workspace.PiEcosystemManager
 import io.github.kanhaiyamisra.jarvis.workspace.PiRpcClient
 import io.github.kanhaiyamisra.jarvis.workspace.ProjectManager
 import io.github.kanhaiyamisra.jarvis.workspace.TerminalSessionManager
@@ -113,7 +114,11 @@ class AppContainer(val app: Application) {
     val terminalManager = TerminalSessionManager(runtimeManager)
     val piBundleExtractor = PiBundleExtractor.fromContext(
         context = app,
-        busyBoxBinary = File(app.applicationInfo.nativeLibraryDir, "libbusybox.so")
+        busyBoxBinary = File(runtimeManager.binDir, "busybox")
+    )
+    val piEcosystemManager = PiEcosystemManager(
+        agentDir = File(app.filesDir, "pi-agent-home"),
+        extensionsDir = File(app.filesDir, "pi-agent/extensions")
     )
     val piRpcClient = PiRpcClient(runtimeManager)
 

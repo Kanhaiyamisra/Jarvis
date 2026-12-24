@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
@@ -96,7 +99,9 @@ import io.github.kanhaiyamisra.jarvis.common.model.JarvisPreferences
 import io.github.kanhaiyamisra.jarvis.common.model.Qwen4bVariant
 import io.github.kanhaiyamisra.jarvis.common.theme.JarvisColors
 import io.github.kanhaiyamisra.jarvis.common.theme.ThemeMode
+import io.github.kanhaiyamisra.jarvis.engine.BenchmarkResult
 import io.github.kanhaiyamisra.jarvis.engine.DiskKvCacheManager
+import io.github.kanhaiyamisra.jarvis.engine.EngineState
 import io.github.kanhaiyamisra.jarvis.engine.LlamaServerArgsBuilder
 import io.github.kanhaiyamisra.jarvis.hardware.BackendMode
 import io.github.kanhaiyamisra.jarvis.hardware.ContextBudgetCalculator
@@ -121,8 +126,9 @@ import java.util.Locale
  * - Assistant & Voice (`Set as Default Assistant`, Wake Words, Tier 2 A11y opt-in, Voice packs)
  * - Engine & UNLIMITED Context (`Auto Safe` + ANY positive integer, zero upper cap, amber/red warnings)
  * - Honest live `/proc/meminfo` RAM meter (ZERO fake RAM Booster buttons!)
+ * - On-Device SM4450 Auto-Tuner & 1-tap Speed Benchmark
  * - Quantized Disk KV Cache manager (`kv_v<tag>`)
- * - Image & Vision preprocessing settings + token cost preview
+ * - Image & Vision preprocessing settings + 3-mode Qwen3.5-4B selector + token cost preview
  * - Web Search & Offline-Only (Airgap) toggles + Custom SearXNG URL
  * - Optional Cloud API Providers backed by Keystore-encrypted [SecureApiKeyStore]
  * - About & Third-Party Runtime Credits
@@ -135,6 +141,9 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     installedModels: List<InstalledModel> = emptyList(),
     installedVoicePacks: Set<String> = emptySet(),
+    engineState: EngineState = EngineState.Idle,
+    onRunAutoTune: (suspend (onProgress: (String) -> Unit) -> Result<String>)? = null,
+    onRunBenchmark: (suspend () -> Result<BenchmarkResult>)? = null,
     onBackClick: () -> Unit = {},
     onOpenWakeWordsClick: () -> Unit = {},
     onOpenModelStoreClick: () -> Unit = {},
@@ -223,10 +232,11 @@ fun SettingsScreen(
             )
         }
     }
-    val activeMmprojBytes = remember(activeCodingModel, preferences.visionEnabled, preferences.qwen4bVariant) {
+    val activeMmprojBytes = remember(activeCodingModel, preferences.visionEnabled, preferences.qwen4bVariant, preferences.visionDisabledModelIds) {
         when {
             !preferences.visionEnabled -> 0L
-            activeCodingModel?.id == "qwen3.5-4b" && preferences.qwen4bVariant == Qwen4bVariant.MTP_SPEED -> 0L
+            activeCodingModel != null && activeCodingModel.id in preferences.visionDisabledModelIds -> 0L
+            activeCodingModel?.id == "qwen3.5-4b" && preferences.qwen4bVariant != Qwen4bVariant.VISION -> 0L
             else -> activeCodingModel?.mmprojSizeBytes ?: 0L
         }
     }
@@ -240,6 +250,10 @@ fun SettingsScreen(
             maxUiCap = 32768
         )
     }
+
+    // Auto-Tuner & Speed Benchmark live state
+    var isTuningOrBench by remember { mutableStateOf(false) }
+    var benchStatusMsg by remember { mutableStateOf<String?>(null) }
 
     // Unlimited numeric context window state (NO upper cap, NO clamping!)
     var contextInputText by remember(preferences.customContextTokens) {
@@ -287,6 +301,8 @@ fun SettingsScreen(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .safeDrawingPadding()
+            .imePadding()
     ) {
         // Top app bar
         Row(
@@ -887,6 +903,110 @@ fun SettingsScreen(
                         Text("Clear Disk KV Cache", style = MaterialTheme.typography.labelMedium)
                     }
                 }
+
+                SettingsDivider()
+
+                // On-Device SM4450 Auto-Tuner & 1-tap Speed Benchmark
+                Text(
+                    text = "SM4450 Thread Auto-Tuner & Benchmark",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                val tunedLabel = if (preferences.tunedDecodeThreads > 0) {
+                    "Saved profile: t=${preferences.tunedDecodeThreads}, tb=${preferences.tunedBatchThreads}, ub=${preferences.tunedUbatchSize}"
+                } else {
+                    "Default SM4450 profile: 2×A78 + 2×A55 decode (t=4, tb=6, ub=256)"
+                }
+                Text(
+                    text = tunedLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (preferences.lastBenchSummary.isNotBlank() || benchStatusMsg != null) {
+                    Text(
+                        text = benchStatusMsg ?: preferences.lastBenchSummary,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        enabled = !isTuningOrBench && onRunAutoTune != null,
+                        onClick = {
+                            val fn = onRunAutoTune ?: return@Button
+                            isTuningOrBench = true
+                            benchStatusMsg = "Running 3s on-device thread sweep…"
+                            scope.launch {
+                                val res = fn { msg -> benchStatusMsg = msg }
+                                benchStatusMsg = res.fold(
+                                    onSuccess = { it },
+                                    onFailure = { "Auto-tune failed: ${it.message}" }
+                                )
+                                isTuningOrBench = false
+                            }
+                        },
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp)
+                    ) {
+                        Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (isTuningOrBench) "Tuning…" else "Optimize for My Phone", style = MaterialTheme.typography.labelMedium)
+                    }
+                    OutlinedButton(
+                        enabled = !isTuningOrBench && onRunBenchmark != null && engineState is EngineState.Ready,
+                        onClick = {
+                            val fn = onRunBenchmark ?: return@OutlinedButton
+                            isTuningOrBench = true
+                            benchStatusMsg = "Benchmarking active model…"
+                            scope.launch {
+                                val res = fn()
+                                benchStatusMsg = res.fold(
+                                    onSuccess = { it.toCompactSummary() },
+                                    onFailure = { "Benchmark failed: ${it.message}" }
+                                )
+                                isTuningOrBench = false
+                            }
+                        },
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp)
+                    ) {
+                        Text("Run Speed Benchmark", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+
+                SettingsDivider()
+
+                // Official Pi Workspace Safety Approval toggle
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Pi Tool Approval Mode",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Ask Approve Once / Allow Session / Deny before Pi edits files or runs bash",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = preferences.piApprovalMode,
+                        onCheckedChange = { enabled ->
+                            scope.launch { preferencesRepository.update { it.piApprovalMode(enabled) } }
+                        },
+                        colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary)
+                    )
+                }
             }
 
             // 4. IMAGE & VISION SETTINGS
@@ -930,7 +1050,7 @@ fun SettingsScreen(
 
                 SettingsDivider()
 
-                // Explicit Qwen3.5-4B mutual-exclusion switch
+                // Explicit Qwen3.5-4B 3-mode mutual-exclusion switch
                 Text(
                     text = "Qwen3.5-4B Mode (Mutual Exclusion)",
                     style = MaterialTheme.typography.bodyMedium,
@@ -938,19 +1058,23 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "MTP Speed and --mmproj cannot run together (prevents upstream llama.cpp #30698 crash).",
+                    text = "Choose one: Text-Only saves ~500 MB RAM; MTP Speed and --mmproj cannot run together (llama.cpp #30698).",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                SegmentedOptionRow(
-                    options = listOf(Qwen4bVariant.MTP_SPEED.label, Qwen4bVariant.VISION.label),
-                    selectedIndex = if (preferences.qwen4bVariant == Qwen4bVariant.VISION) 1 else 0,
-                    onSelect = { idx ->
-                        val chosen = if (idx == 1) Qwen4bVariant.VISION else Qwen4bVariant.MTP_SPEED
-                        scope.launch { preferencesRepository.update { it.qwen4bVariant(chosen) } }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Qwen4bVariant.entries.forEach { variant ->
+                        CompactSelectChip(
+                            label = variant.label,
+                            selected = preferences.qwen4bVariant == variant,
+                            onClick = { scope.launch { preferencesRepository.update { it.qwen4bVariant(variant) } } }
+                        )
                     }
-                )
+                }
 
                 SettingsDivider()
 

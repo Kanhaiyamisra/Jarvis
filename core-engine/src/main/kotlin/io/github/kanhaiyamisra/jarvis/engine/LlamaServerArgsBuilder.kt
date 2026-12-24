@@ -1,18 +1,32 @@
 package io.github.kanhaiyamisra.jarvis.engine
 
+import io.github.kanhaiyamisra.jarvis.hardware.KvCacheQuant
+
 /**
  * Pure Kotlin CLI builder for pinned `ggml-org/llama.cpp` b13648 `llama-server`.
  *
- * Enforces all Phase 0.5 / Phase 1 safety invariants:
+ * Enforces all Phase 0.5 / v1.0.2 safety & SM4450 performance invariants:
  * - Strictly NEVER emits `mlock` (always `-lm mmap` for Android LMKD safety).
  * - Strictly FORBIDS combining `--mmproj` with `--spec-type draft-mtp` (crashes upstream #30698).
- * - Forces `-np 1` when `DRAFT_MTP` is active (Unsloth requirement).
- * - Keeps `-fa on` and quantized KV (`q4_0`/`q8_0`) explicit.
+ * - Forces `-np 1` for single high-speed persistent slot and MTP compatibility.
+ * - Optimal SM4450 batching (`-b 512 -ub 256`), prefix reuse (`--cache-reuse 256`,
+ *   `--slot-prompt-similarity 0.5`), raised priority (`--prio 2`), Flash Attention (`-fa on`).
+ * - Smart KV quant helper: `q8_0` default on <=2.5B (<2.0 GB Q4) models below 16k ctx;
+ *   `q4_0` on >=3B models or >=16k ctx.
  * - Requires `--cache-ram > 0` whenever `--cache-disk` is configured.
  */
 object LlamaServerArgsBuilder {
 
     const val PINNED_ENGINE_TAG = "b13648"
+
+    fun recommendedKvQuantFor(modelSizeBytes: Long, contextTokens: Int): KvCacheQuant {
+        val twoGiB = 2_000L * 1024L * 1024L
+        return if (modelSizeBytes in 1L..twoGiB && contextTokens < 16_384) {
+            KvCacheQuant.Q8_0
+        } else {
+            KvCacheQuant.Q4_0
+        }
+    }
 
     fun build(executablePath: String, config: ServerLaunchConfig): List<String> {
         require(config.contextSize >= 512) {
@@ -25,13 +39,10 @@ object LlamaServerArgsBuilder {
             "Invalid loopback port: ${config.port}"
         }
 
-        // CRITICAL MUTUAL-EXCLUSION GUARD:
-        // Unsloth Qwen3.5-4B-MTP-GGUF explicitly rejects --mmproj with MTP, and
-        // upstream llama.cpp hits GGML_ASSERT(ubatch->embd_state) (#30698).
         if (config.mmprojFile != null && config.speculativeMode == SpeculativeMode.DRAFT_MTP) {
             throw IllegalArgumentException(
                 "Mutual exclusion violation: --mmproj cannot be combined with --spec-type draft-mtp. " +
-                    "Select either Vision Mode (--mmproj, MTP off) or MTP Speed Mode (--mmproj off)."
+                    "Select Text-Only (Fast), MTP Speed Mode (--mmproj off), or Vision Mode (MTP off)."
             )
         }
 
@@ -44,11 +55,38 @@ object LlamaServerArgsBuilder {
             batteryPercent = config.batteryPercent
         )
 
+        val effectiveDecodeThreads = if (config.overrideDecodeThreads > 0) {
+            config.overrideDecodeThreads.coerceIn(1, config.topology.totalCores.coerceAtLeast(1))
+        } else {
+            threadPlan.decodeThreads
+        }
+        val effectiveBatchThreads = if (config.overrideBatchThreads > 0) {
+            config.overrideBatchThreads.coerceIn(1, config.topology.totalCores.coerceAtLeast(1))
+        } else {
+            threadPlan.batchThreads
+        }
+
+        val orderedCores = (config.topology.performanceCores.sortedDescending() +
+            config.topology.efficiencyCores.sortedDescending()).distinct()
+        val decodeMaskHex = if (config.overrideDecodeThreads > 0 && orderedCores.isNotEmpty()) {
+            config.topology.buildHexMask(orderedCores.take(effectiveDecodeThreads))
+        } else {
+            threadPlan.decodeMaskHex
+        }
+        val batchMaskHex = if (config.overrideBatchThreads > 0 && orderedCores.isNotEmpty()) {
+            config.topology.buildHexMask(orderedCores.take(effectiveBatchThreads))
+        } else {
+            threadPlan.batchMaskHex
+        }
+
         val effectiveSlots = if (config.speculativeMode == SpeculativeMode.DRAFT_MTP) {
-            1 // Unsloth MTP requires -np 1
+            1
         } else {
             config.parallelSlots.coerceAtLeast(1)
         }
+
+        val effBatch = config.batchSize.coerceIn(64, 2048)
+        val effUbatch = config.ubatchSize.coerceIn(32, effBatch)
 
         val args = mutableListOf(
             executablePath,
@@ -57,31 +95,39 @@ object LlamaServerArgsBuilder {
             "--port", config.port.toString(),
             "-c", config.contextSize.toString(),
             "-np", effectiveSlots.toString(),
+            "-b", effBatch.toString(),
+            "-ub", effUbatch.toString(),
             // Memory safety: mmap ON, mlock strictly OFF
             "-lm", "mmap",
             // Quantized KV + Flash Attention
             "-fa", "on",
             "-ctk", config.kvQuant.llamaFlag,
             "-ctv", config.kvQuant.llamaFlag,
-            // Big.LITTLE thread & affinity policy
-            "-t", threadPlan.decodeThreads.toString(),
-            "-tb", threadPlan.batchThreads.toString(),
-            "-C", threadPlan.decodeMaskHex,
-            "-Cb", threadPlan.batchMaskHex,
+            // Big.LITTLE asymmetric thread & affinity policy + raised decode priority
+            "-t", effectiveDecodeThreads.toString(),
+            "-tb", effectiveBatchThreads.toString(),
+            "-C", decodeMaskHex,
+            "-Cb", batchMaskHex,
+            "--prio", config.priorityLevel.coerceIn(-1, 2).toString(),
+            // Prefix reuse & single-slot prompt cache for near-instant Pi follow-up TTFT
+            "--slot-prompt-similarity", String.format(java.util.Locale.US, "%.2f", config.slotPromptSimilarity.coerceIn(0f, 1f)),
             // Reasoning control (Non-Thinking default)
             "--reasoning", config.reasoningMode.llamaFlag
         )
+
+        // Enable --cache-reuse for non-mmproj text/coding turns (KV shifting)
+        if (config.cacheReuseTokens > 0 && config.mmprojFile == null && effectiveSlots == 1) {
+            args += listOf("--cache-reuse", config.cacheReuseTokens.toString())
+        }
 
         if (config.useJinja) {
             args += "--jinja"
         }
 
-        // Vision multimodal projector (mutually exclusive with DRAFT_MTP)
         config.mmprojFile?.let { mmproj ->
             args += listOf("--mmproj", mmproj.absolutePath)
         }
 
-        // Speculative decoding flags
         if (config.speculativeMode != SpeculativeMode.NONE) {
             args += listOf("--spec-type", config.speculativeMode.llamaFlag)
             config.draftModelFile?.let { draft ->
@@ -89,7 +135,6 @@ object LlamaServerArgsBuilder {
             }
         }
 
-        // Disk-backed quantized KV prompt cache (requires --cache-ram enabled!)
         if (config.cacheDiskDir != null) {
             val ramMiB = config.cacheRamMiB.coerceAtLeast(128)
             args += listOf(
@@ -106,7 +151,6 @@ object LlamaServerArgsBuilder {
             args += listOf("--slot-save-path", slotDir.absolutePath)
         }
 
-        // Explicitly skip GPU offloading unless user opted into GPU mode on an eligible device
         if (config.backendMode != io.github.kanhaiyamisra.jarvis.hardware.BackendMode.GPU) {
             args += listOf("-ngl", "0")
         }

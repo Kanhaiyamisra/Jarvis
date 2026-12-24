@@ -4,9 +4,15 @@ import io.github.kanhaiyamisra.jarvis.common.model.CloudProviderType
 import kotlinx.serialization.Serializable
 
 enum class WorkspaceTab(val label: String) {
+    PI_AGENT("Pi Agent"),
     FILES("Files"),
-    STEPS("Steps"),
-    TERMINAL("Terminal")
+    TREE_STEPS("Tree"),
+    TERMINAL("Live Pi"),
+    CONFIG("Config");
+
+    companion object {
+        val STEPS: WorkspaceTab get() = TREE_STEPS
+    }
 }
 
 enum class PiConnectionState {
@@ -70,6 +76,32 @@ data class WorkspaceStep(
     val startedAtMs: Long = 0L
 )
 
+data class PiSlashCommandInfo(
+    val name: String,
+    val description: String,
+    val source: String = "builtin"
+)
+
+data class PiTreeNodeUi(
+    val id: String,
+    val parentId: String?,
+    val role: String,
+    val preview: String,
+    val depth: Int,
+    val isActive: Boolean = false,
+    val timestamp: String = ""
+)
+
+data class PiChatTurn(
+    val id: String,
+    val isUser: Boolean,
+    val text: String,
+    val thinkingText: String = "",
+    val steps: List<WorkspaceStep> = emptyList(),
+    val isStreaming: Boolean = false,
+    val contextNote: String = ""
+)
+
 data class ProjectSummary(
     val id: String,
     val name: String,
@@ -105,6 +137,13 @@ data class PiPromptImage(
     val mimeType: String = "image/jpeg"
 )
 
+data class TerminalLine(
+    val id: Long,
+    val text: String,
+    val isCommand: Boolean = false,
+    val isError: Boolean = false
+)
+
 sealed class PiStreamEvent {
     data object AgentStart : PiStreamEvent()
     data class TextDelta(val contentIndex: Int, val delta: String) : PiStreamEvent()
@@ -115,6 +154,7 @@ sealed class PiStreamEvent {
     data class ToolUpdated(val step: WorkspaceStep) : PiStreamEvent()
     data class ToolFinished(val step: WorkspaceStep) : PiStreamEvent()
     data class ThinkingLevelChanged(val level: String) : PiStreamEvent()
+    data class CompactionEvent(val running: Boolean, val summary: String = "") : PiStreamEvent()
     data class Notification(val message: String, val notifyType: String) : PiStreamEvent()
     data class StatusUpdate(val key: String, val text: String?) : PiStreamEvent()
     data class ExtensionError(val extensionPath: String, val eventName: String, val error: String) : PiStreamEvent()
@@ -122,24 +162,3 @@ sealed class PiStreamEvent {
     data class AgentSettled(val aborted: Boolean) : PiStreamEvent()
     data class ProcessError(val message: String) : PiStreamEvent()
 }
-
-data class TerminalLine(
-    val id: Long,
-    val text: String,
-    val isCommand: Boolean = false,
-    val isError: Boolean = false
-)
-
-data class WorkspaceUiState(
-    val selectedTab: WorkspaceTab = WorkspaceTab.FILES,
-    val projects: List<ProjectSummary> = emptyList(),
-    val activeProject: ProjectSummary? = null,
-    val fileTree: List<ProjectFileNode> = emptyList(),
-    val selectedFilePath: String? = null,
-    val selectedFileContent: String = "",
-    val steps: List<WorkspaceStep> = emptyList(),
-    val connectionState: PiConnectionState = PiConnectionState.STOPPED,
-    val terminalLines: List<TerminalLine> = emptyList(),
-    val terminalRunning: Boolean = false,
-    val statusMessage: String? = null
-)

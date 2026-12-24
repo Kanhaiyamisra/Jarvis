@@ -75,11 +75,13 @@ object RuntimeCatalog {
     )
 
     val BUSYBOX_APPLETS: List<String> = listOf(
-        "sh", "ash", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "touch",
+        "sh", "ash", "bash", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "touch",
         "grep", "sed", "awk", "find", "head", "tail", "wc", "sort", "uniq",
         "cut", "tr", "echo", "printf", "pwd", "env", "chmod", "ln", "tar", "gzip",
-        "uname", "which", "dirname", "basename", "readlink", "xargs", "true", "false"
-    )
+        "uname", "which", "dirname", "basename", "readlink", "xargs", "true", "false",
+        "ps", "kill", "sleep", "date", "whoami", "id", "clear", "less", "more", "tee",
+        "diff", "stat", "du", "df", "touch", "mktemp", "seq", "expr", "test"
+    ).distinct()
 
     /**
      * Builds a clean, Termux-free environment pointing exclusively to Jarvis app-private dirs
@@ -106,6 +108,8 @@ object RuntimeCatalog {
         env["TMPDIR"] = tmpDir.absolutePath
         env["TEMP"] = tmpDir.absolutePath
         env["TERM"] = "xterm-256color"
+        env["SHELL"] = File(binDir, "ash").absolutePath
+        env["COLORTERM"] = "truecolor"
         env["GIT_EXEC_PATH"] = gitExecDir.absolutePath
         env["GIT_CONFIG_NOSYSTEM"] = "1"
         env["GIT_ATTR_NOSYSTEM"] = "1"

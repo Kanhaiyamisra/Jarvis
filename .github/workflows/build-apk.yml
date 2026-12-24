@@ -1,4 +1,4 @@
-name: Build Jarvis Android APK (v1.0.1)
+name: Build Jarvis Android APK (v1.0.2)
 
 on:
   push:
@@ -16,11 +16,11 @@ env:
   LLAMA_TAG: "b13648"
   LLAMA_COMMIT: "4ad6576f7e67ee72ca812e6619a0333302aafc8f"
   JAVA_VERSION: "21"
-  RELEASE_TAG: "v1.0.1"
+  RELEASE_TAG: "v1.0.2"
 
 jobs:
   build:
-    name: Build, Test, Audit 16KB & Package Jarvis v1.0.1 (arm64-v8a)
+    name: Build, Test, Audit SM4450+16KB & Package Jarvis v1.0.2 (arm64-v8a)
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -80,20 +80,29 @@ jobs:
         run: |
           yes | "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" >/dev/null
 
-      - name: Cache llama.cpp arm64 build artifact
+      - name: Build custom SM4450 C++ NDK engine (libjarvis-engine.so, 16KB)
+        env:
+          ANDROID_NDK: ${{ env.ANDROID_HOME }}/ndk/${{ env.NDK_VERSION }}
+        run: |
+          chmod +x scripts/build-jarvis-engine.sh scripts/verify-sm4450-isa.sh
+          ./scripts/build-jarvis-engine.sh
+
+      - name: Cache SM4450 llama.cpp arm64 build artifact
         id: cache-llama
         uses: actions/cache@v4
         with:
           path: app/src/main/jniLibs/arm64-v8a/libllama-server.so
-          key: llama-server-arm64-${{ env.LLAMA_COMMIT }}-${{ env.NDK_VERSION }}-kleidiai-v2-stripped
+          key: llama-server-arm64-${{ env.LLAMA_COMMIT }}-${{ env.NDK_VERSION }}-sm4450-armv82-lto-v3
 
-      - name: Build hardware-optimized libllama-server.so (NDK r28+, KleidiAI, 16KB)
-        if: steps.cache-llama.outputs.cache-hit != 'true'
+      - name: Build SM4450 libllama-server.so (armv8.2-a+fp16+dotprod, LTO, KleidiAI, 16KB) & audit ISA
         env:
           ANDROID_NDK: ${{ env.ANDROID_HOME }}/ndk/${{ env.NDK_VERSION }}
         run: |
-          chmod +x scripts/build-llama-android.sh
-          ./scripts/build-llama-android.sh
+          if [ "${{ steps.cache-llama.outputs.cache-hit }}" != "true" ]; then
+            chmod +x scripts/build-llama-android.sh
+            ./scripts/build-llama-android.sh
+          fi
+          ./scripts/verify-sm4450-isa.sh
           rm -rf .llama-build
           df -h /
 
@@ -115,7 +124,7 @@ jobs:
           NODE_PATH=.runtime-cache/v1/pi_pkg/node_modules node --test feature-workspace/tests/extensions.test.mjs
           rm -rf .runtime-cache/v1/sherpa_aar .runtime-cache/v1/kws .runtime-cache/v1/pi_pkg
 
-      - name: Audit EVERY .so (27/27) for 16 KB alignment, RUNPATH & DT_NEEDED closure
+      - name: Audit EVERY .so (28/28) for 16 KB alignment, RUNPATH & DT_NEEDED closure
         env:
           ANDROID_NDK: ${{ env.ANDROID_HOME }}/ndk/${{ env.NDK_VERSION }}
         run: |
@@ -198,39 +207,49 @@ jobs:
       - name: Upload APKs & runtime manifest artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: jarvis-v1.0.1-arm64-apks
+          name: jarvis-v1.0.2-arm64-apks
           path: |
-            Jarvis-v1.0.1-arm64.apk
-            Jarvis-v1.0.1-arm64-handsfree.apk
+            Jarvis-v1.0.2-arm64.apk
+            Jarvis-v1.0.2-arm64-handsfree.apk
             SHA256SUMS.txt
             app/src/main/assets/runtime/runtime-manifest.json
             app/build/reports/lint-results-standardDebug.html
           retention-days: 30
 
-      - name: Publish v1.0.1 release on main push or v* tag
+      - name: Publish v1.0.2 release on main push or v* tag
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: "Jarvis v1.0.1 (Play-Protect Ready Release-Signed Fix)"
+          name: "Jarvis v1.0.2 (SM4450 C++ Engine + Official Pi v1.11.0 IDE)"
           prerelease: false
           generate_release_notes: false
           body: |
-            **Jarvis v1.0.1** — *Created by Kanhaiya Mishra*
+            **Jarvis v1.0.2** — *Created by Kanhaiya Mishra*
 
-            **Recommended download:** **`Jarvis-v1.0.1-arm64.apk`** (Standard, Play-Protect Ready)
+            **Recommended download:** **`Jarvis-v1.0.2-arm64.apk`** (Standard, Play-Protect Ready, signed `v1+v2+v3` with the same permanent release cert so it upgrades cleanly over `v1.0.1`)
 
-            ### What's Fixed in `v1.0.1`
-            - **Fixed "App not installed" after Play Protect (especially in India):** The default **`Jarvis-v1.0.1-arm64.apk`** removes `BIND_ACCESSIBILITY_SERVICE`, which triggers Google Play Protect **Enhanced Fraud Protection** automatic blocks on internet-sideloaded APKs in India and select regions.
-            - **Proper Release Signing (`v1 + v2 + v3`):** Signed with a permanent non-debug RSA-2048 release certificate (`CN=Jarvis Open Source, O=Kanhaiya Mishra, C=IN`) using APK Signature Schemes **v1 + v2 + v3** (replacing `v1.0.0`'s `Android Debug` v2-only key) for maximum Android/HyperOS compatibility and seamless future in-place updates.
-            - **Runtime Symlink Reliability:** Updated `RuntimeManager.isSymlink()` to use `Files.isSymbolicLink()` so `libnode.so` / `libbusybox.so` / `libgit.so` / `librg.so` shims stay valid across Android `/data/user/0` paths and app updates.
-            - **Optional Edition:** `Jarvis-v1.0.1-arm64-handsfree.apk` retains optional Tier 2 `AccessibilityService` automation for power users (may require disabling Play Protect scanning temporarily or installing via `adb`).
+            ### Real-Device Bug Fixes from `v1.0.1`
+            - **Fixed Permanent Hang on `Loading LFM3-1.7B (32768 ctx)`:**
+              - Lowered Auto-Safe default cap to **`8192` ctx** on 8 GB HyperOS (unlimited manual numeric context override remains 100% unclamped!).
+              - Added 25s startup timeout, live stage updates (`Mapping GGUF → Allocating KV → Warming KV → /health`), signal decoding (`SIGILL`/`SIGKILL`/`SIGSEGV`), and actionable error card with last 25 stderr lines + **Retry** / **Fallback 4096 ctx** / **Copy Diagnostics**.
+              - Fixed `aapt2` silently stripping `.gz` from `pi-agent.tar.gz` (`noCompress += ["gz", "tar"]` + gzip-magic sniff fallback).
+            - **Fixed `libbusybox.so: applet not found` (Exit 127):** Invokes BusyBox with explicit `argv[0] = "ash"` via native `execve()` in `libjarvis-engine.so`, plus clean `bin/` symlink shims and executable `bin/pi` wrapper script.
+            - **Fixed UI Polish Bugs:** Applied `safeDrawingPadding()` + `imePadding()` across Workspace, Store, and Settings (fixes header overlap with status bar/cutout) and added `values-night/themes.xml` dark `windowBackground` (eliminates cold-start white flash).
 
-            ### Requirements & Install Tip
-            - `arm64-v8a`, Android 9–16 (`minSdk 28`, `targetSdk 36`), `16 KB` ELF aligned.
-            - Keep at least **~1 GB free internal storage** during install (`~131 MB` APK + `~161 MB` extracted native libs + ART/Pi extraction).
+            ### New Custom SM4450 C++ Engine (`libjarvis-engine.so` + tuned `llama.cpp b13648`)
+            - Compiled with NDK r28 Clang `-O3 -flto=thin -fomit-frame-pointer -funroll-loops -march=armv8.2-a+fp16+dotprod` + KleidiAI (audited: `1,402` `sdot`/`udot`, `0` unguarded `i8mm`/`SVE`/`SME`, **28/28** `.so` libs 16 KB aligned).
+            - **big.LITTLE Scheduler & Auto-Tuner:** 2×A78 + 2×A55 decode default (`t=4, tb=6, ub=256, --prio 2`), `-b 512`, `--cache-reuse 256`, `--slot-prompt-similarity 0.5`, Flash Attention, persistent warm residency, plus **Optimize for My Phone** & **Run Speed Benchmark** in Settings.
+            - **Live Telemetry & Load/Offload Controls:** PocketPal-style **Load / Offload** buttons on every model card and the persistent Active Engine Pill showing live `VmRSS (MB)`, `TTFT (ms)`, `Prefill`, `Decode (t/s)`, and `ctx`.
+            - **Vision Text-Only Mode + 3-Mode `Qwen3.5-4B`:** Toggle Vision (`mmproj`) ON/OFF on any VL model to save 400–900 MB RAM; `Qwen3.5-4B` offers `Text-Only (Fast)`, `MTP Speed`, and `Vision + mmproj` (mutually exclusive).
+
+            ### 100% Authentic Official Pi Coding Agent (`v1.11.0`) Workspace IDE
+            - Dedicated 5-tab IDE: **`Pi Agent | Files | Tree | Live Pi | Config`** backed by real unmodified `pi --mode rpc` with persistent `--session-dir`.
+            - Full RPC parity: `/` autocomplete (`/tree`, `/fork`, `/compact`, `/resume`, `/sessions`, `/name`, `/new`, `/model`, `/thinking`, `/reload`, `/export`), `rg`-backed `@file` fuzzy picker, mid-turn **Steer / Queue / Esc**, rich unified-diff tool cards, `PiEcosystemManager` (`AGENTS.md`, `SYSTEM.md`, Skills, Extensions, Prompt Templates, `models.json`).
+            - **Real Linux PTY `Live Pi` Terminal:** `openpty` + `TIOCSWINSZ` resize + POSIX `SIGINT` + ANSI SGR colors + 1-tap `Pi TUI` button + keybar (`Tab`, `Esc`, `Ctrl+C`, `Ctrl+O`, `/`, `@`, `↑`, `↓`, `Enter`).
+            - Optional Edition: `Jarvis-v1.0.2-arm64-handsfree.apk` includes opt-in Tier 2 `AccessibilityService`.
           files: |
-            Jarvis-v1.0.1-arm64.apk
-            Jarvis-v1.0.1-arm64-handsfree.apk
+            Jarvis-v1.0.2-arm64.apk
+            Jarvis-v1.0.2-arm64-handsfree.apk
             SHA256SUMS.txt
             app/src/main/assets/runtime/runtime-manifest.json
