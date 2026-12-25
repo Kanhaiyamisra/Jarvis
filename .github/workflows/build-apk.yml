@@ -160,7 +160,7 @@ jobs:
               assert "assets/index.android.bundle" in names, "index.android.bundle missing!"
               print(f"Verified {len(os.listdir(d))} .so files 16KB aligned, NDK Clang 18 libc++_shared.so, isolated libnodecxx.so, and gzip pi-agent.tgz.bin!")
           PY
-          VER="${GITHUB_REF_NAME:-v2.0.1}"
+          VER="${GITHUB_REF_NAME:-v2.0.2}"
           OUT_APK="Jarvis-${VER}-arm64.apk"
           cp "$APK" "$OUT_APK"
           sha256sum "$OUT_APK" > SHA256SUMS.txt
@@ -170,7 +170,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Jarvis-v2.0.1-arm64
+          name: Jarvis-v2.0.2-arm64
           path: |
             Jarvis-*.apk
             SHA256SUMS.txt

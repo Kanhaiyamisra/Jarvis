@@ -1,75 +1,11 @@
-import {getApp} from '@react-native-firebase/app';
-import {
-  ReactNativeFirebaseAppCheckProvider,
-  initializeAppCheck as fbInitializeAppCheck,
-} from '@react-native-firebase/app-check';
-
-import {APPCHECK_DEBUG_TOKEN_ANDROID, APPCHECK_DEBUG_TOKEN_IOS} from '@env';
-
-// Track initialization status
-let isAppCheckInitialized = false;
-let appCheckInstance: any;
-
-export const initializeAppCheck = async () => {
-  if (isAppCheckInitialized) {
-    return;
-  }
-
-  try {
-    // Ensure Firebase app is initialized first
-    const app = getApp();
-    if (!app) {
-      throw new Error('Firebase app is not initialized');
-    }
-
-    // Skip App Check initialization if debug tokens are not configured in dev mode
-    if (
-      __DEV__ &&
-      (!APPCHECK_DEBUG_TOKEN_ANDROID || !APPCHECK_DEBUG_TOKEN_IOS)
-    ) {
-      console.warn(
-        'Firebase App Check debug tokens not configured - skipping initialization in dev mode',
-      );
-      return;
-    }
-
-    // const rnfbProvider = appCheck().newReactNativeFirebaseAppCheckProvider();
-    const rnfbProvider = new ReactNativeFirebaseAppCheckProvider();
-
-    rnfbProvider.configure({
-      android: {
-        provider: __DEV__ ? 'debug' : 'playIntegrity',
-        debugToken: APPCHECK_DEBUG_TOKEN_ANDROID,
-      },
-      apple: {
-        provider: __DEV__ ? 'debug' : 'appAttestWithDeviceCheckFallback',
-        debugToken: APPCHECK_DEBUG_TOKEN_IOS,
-      },
-    });
-    appCheckInstance = await fbInitializeAppCheck(getApp(), {
-      provider: rnfbProvider,
-      isTokenAutoRefreshEnabled: true,
-    });
-
-    isAppCheckInitialized = true;
-  } catch (error) {
-    console.warn(
-      'Firebase App Check unavailable in offline Jarvis build:',
-      error,
-    );
-  }
+/**
+ * Offline no-op Firebase App Check shim for Jarvis.
+ * Jarvis builds and runs without `google-services.json` or Firebase native modules.
+ */
+export const initializeAppCheck = async (): Promise<void> => {
+  // No-op in standalone offline Jarvis builds.
 };
 
-// Get a fresh App Check token
-export const getAppCheckToken = async () => {
-  if (!appCheckInstance) {
-    return null;
-  }
-  try {
-    const {token} = await appCheckInstance.getToken();
-    return token;
-  } catch (error) {
-    console.warn('Failed to get App Check token:', error);
-    return null;
-  }
+export const getAppCheckToken = async (): Promise<string | null> => {
+  return null;
 };

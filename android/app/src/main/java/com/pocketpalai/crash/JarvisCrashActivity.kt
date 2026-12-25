@@ -62,7 +62,7 @@ object JarvisCrashHandler {
     val sw = StringWriter()
     throwable.printStackTrace(PrintWriter(sw))
     val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date())
-    return "Jarvis v2.0.1 Crash Report\nTime: $ts\nThread: ${thread.name}\n" +
+    return "Jarvis v2.0.2 Crash Report\nTime: $ts\nThread: ${thread.name}\n" +
       "Error: ${throwable.javaClass.name}: ${throwable.message}\n\n$sw"
   }
 }
