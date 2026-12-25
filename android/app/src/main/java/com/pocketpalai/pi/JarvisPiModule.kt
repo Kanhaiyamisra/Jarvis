@@ -45,7 +45,7 @@ class JarvisPiModule(
 
   companion object {
     const val NAME = "JarvisPiModule"
-    private const val PI_BUNDLE_ASSET = "pi-bundle/pi-agent.tar.gz"
+    private const val PI_BUNDLE_ASSET = "pi-bundle/pi-agent.tgz.bin"
     private const val PI_EXTENSION_ASSET = "pi-extensions/jarvis-web/index.mjs"
     private const val CACERT_ASSET = "runtime/cacert.pem"
     private const val PI_BUNDLE_VERSION = "pi-agent@1.11.0-v2"

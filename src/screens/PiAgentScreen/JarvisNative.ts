@@ -76,10 +76,26 @@ export const jarvisAssistant: NativeJarvisAssistant | null =
       null
     : null;
 
-export const jarvisPiEmitter =
-  jarvisPi != null ? new NativeEventEmitter(NativeModules.JarvisPiModule) : null;
+let cachedPiEmitter: NativeEventEmitter | null = null;
+export function getJarvisPiEmitter(): NativeEventEmitter | null {
+  if (Platform.OS !== 'android' || !NativeModules.JarvisPiModule) {
+    return null;
+  }
+  if (!cachedPiEmitter) {
+    cachedPiEmitter = new NativeEventEmitter(NativeModules.JarvisPiModule);
+  }
+  return cachedPiEmitter;
+}
 
-export const jarvisAssistantEmitter =
-  jarvisAssistant != null
-    ? new NativeEventEmitter(NativeModules.JarvisAssistantModule)
-    : null;
+let cachedAssistantEmitter: NativeEventEmitter | null = null;
+export function getJarvisAssistantEmitter(): NativeEventEmitter | null {
+  if (Platform.OS !== 'android' || !NativeModules.JarvisAssistantModule) {
+    return null;
+  }
+  if (!cachedAssistantEmitter) {
+    cachedAssistantEmitter = new NativeEventEmitter(
+      NativeModules.JarvisAssistantModule,
+    );
+  }
+  return cachedAssistantEmitter;
+}

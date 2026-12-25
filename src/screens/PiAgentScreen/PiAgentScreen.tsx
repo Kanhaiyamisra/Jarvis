@@ -27,7 +27,11 @@ import {useNavigation} from '@react-navigation/native';
 import {useTheme} from '../../hooks';
 import {localApiServerStore, modelStore} from '../../store';
 import {ROUTES} from '../../utils/navigationConstants';
-import {jarvisAssistant, jarvisPi, jarvisPiEmitter} from './JarvisNative';
+import {
+  getJarvisPiEmitter,
+  jarvisAssistant,
+  jarvisPi,
+} from './JarvisNative';
 import {
   PI_SLASH_COMMANDS,
   type PiChatEntry,
@@ -158,10 +162,11 @@ export const PiAgentScreen: React.FC = observer(() => {
 
   // Subscribe to Pi RPC & PTY events
   useEffect(() => {
-    if (!jarvisPiEmitter) {
+    const emitter = getJarvisPiEmitter();
+    if (!emitter) {
       return;
     }
-    const rpcSub = jarvisPiEmitter.addListener(
+    const rpcSub = emitter.addListener(
       'JarvisPiRpcEvent',
       (evt: {line?: string}) => {
         if (!evt.line) {
@@ -348,7 +353,7 @@ export const PiAgentScreen: React.FC = observer(() => {
       },
     );
 
-    const errSub = jarvisPiEmitter.addListener(
+    const errSub = emitter.addListener(
       'JarvisPiRpcStderr',
       (evt: {line?: string}) => {
         if (evt.line && /error|fail|exception/i.test(evt.line)) {
@@ -357,7 +362,7 @@ export const PiAgentScreen: React.FC = observer(() => {
       },
     );
 
-    const exitSub = jarvisPiEmitter.addListener(
+    const exitSub = emitter.addListener(
       'JarvisPiRpcExit',
       (evt: {exitCode?: number; stderrTail?: string}) => {
         setIsBusy(false);
@@ -370,7 +375,7 @@ export const PiAgentScreen: React.FC = observer(() => {
       },
     );
 
-    const termDataSub = jarvisPiEmitter.addListener(
+    const termDataSub = emitter.addListener(
       'JarvisTerminalData',
       (evt: {data?: string}) => {
         if (!evt.data) {
@@ -382,7 +387,7 @@ export const PiAgentScreen: React.FC = observer(() => {
       },
     );
 
-    const termExitSub = jarvisPiEmitter.addListener(
+    const termExitSub = emitter.addListener(
       'JarvisTerminalExit',
       (evt: {exitCode?: number}) => {
         setTermRunning(false);

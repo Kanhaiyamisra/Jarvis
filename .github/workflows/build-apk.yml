@@ -67,7 +67,9 @@ jobs:
         run: |
           chmod +x scripts/verify-16kb-alignment.sh
           bash scripts/verify-16kb-alignment.sh android/app/src/main/jniLibs/arm64-v8a
-          test -f android/app/src/main/assets/pi-bundle/pi-agent.tar.gz
+          test ! -f android/app/src/main/jniLibs/arm64-v8a/libc++_shared.so
+          test -f android/app/src/main/jniLibs/arm64-v8a/libnodecxx.so
+          test -f android/app/src/main/assets/pi-bundle/pi-agent.tgz.bin
           test -f android/app/src/main/assets/pi-extensions/jarvis-web/index.mjs
 
       - name: Create offline-safe .env
@@ -120,7 +122,7 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleProdRelease -x lintVitalProdRelease -PreactNativeArchitectures=arm64-v8a --no-daemon --stacktrace
 
-      - name: Verify APK 16KB alignment, signing & manifest hygiene
+      - name: Verify APK 16KB alignment, libc++ ABI, pi bundle, signing & manifest hygiene
         run: |
           APK="android/app/build/outputs/apk/prod/release/app-prod-release.apk"
           test -f "$APK"
@@ -130,12 +132,17 @@ jobs:
           "$BT/aapt2" dump permissions "$APK" | tee /tmp/apk-perms.txt
           ! grep -q "BIND_ACCESSIBILITY_SERVICE" /tmp/apk-perms.txt
           ! grep -q "com.android.vending.BILLING" /tmp/apk-perms.txt
-          # Verify zero Sherpa-ONNX KWS and 16KB alignment of EVERY .so inside APK
+          # Verify zero Sherpa-ONNX KWS, pure NDK Clang 18 libc++_shared.so, isolated libnodecxx.so, intact pi-agent.tgz.bin, and 16KB alignment
           mkdir -p /tmp/apk-check
           unzip -q -o "$APK" 'lib/arm64-v8a/*.so' -d /tmp/apk-check
           ! test -f /tmp/apk-check/lib/arm64-v8a/libsherpa-onnx-jni.so
+          test -f /tmp/apk-check/lib/arm64-v8a/libnodecxx.so
+          test -f /tmp/apk-check/lib/arm64-v8a/libc++_shared.so
+          readelf -p .comment /tmp/apk-check/lib/arm64-v8a/libc++_shared.so | tee /tmp/libcpp-comment.txt
+          grep -q "clang version 18" /tmp/libcpp-comment.txt
+          ! grep -q "clang version 21" /tmp/libcpp-comment.txt
           python3 - <<'PY'
-          import os, re, subprocess
+          import os, re, subprocess, zipfile
           d = "/tmp/apk-check/lib/arm64-v8a"
           bad = []
           for f in sorted(os.listdir(d)):
@@ -145,18 +152,27 @@ jobs:
                   bad.append((f, aligns))
           if bad:
               raise SystemExit(f"16KB alignment failures inside APK: {bad}")
-          print(f"Verified {len(os.listdir(d))} .so files inside APK are 16KB aligned!")
+          with zipfile.ZipFile("android/app/build/outputs/apk/prod/release/app-prod-release.apk") as z:
+              names = set(z.namelist())
+              assert "assets/pi-bundle/pi-agent.tgz.bin" in names, "pi-agent.tgz.bin missing from APK!"
+              head = z.read("assets/pi-bundle/pi-agent.tgz.bin")[:2]
+              assert head == b"\x1f\x8b", f"pi-agent.tgz.bin corrupted (magic={head.hex()})"
+              assert "assets/index.android.bundle" in names, "index.android.bundle missing!"
+              print(f"Verified {len(os.listdir(d))} .so files 16KB aligned, NDK Clang 18 libc++_shared.so, isolated libnodecxx.so, and gzip pi-agent.tgz.bin!")
           PY
-          cp "$APK" Jarvis-v2.0.0-arm64.apk
-          sha256sum Jarvis-v2.0.0-arm64.apk > SHA256SUMS.txt
+          VER="${GITHUB_REF_NAME:-v2.0.1}"
+          OUT_APK="Jarvis-${VER}-arm64.apk"
+          cp "$APK" "$OUT_APK"
+          sha256sum "$OUT_APK" > SHA256SUMS.txt
+          echo "OUT_APK=$OUT_APK" >> "$GITHUB_ENV"
           rm -f "$RUNNER_TEMP/jarvis-release.jks"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Jarvis-v2.0.0-arm64
+          name: Jarvis-v2.0.1-arm64
           path: |
-            Jarvis-v2.0.0-arm64.apk
+            Jarvis-*.apk
             SHA256SUMS.txt
 
       - name: Publish GitHub Release on tag push
@@ -164,6 +180,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            Jarvis-v2.0.0-arm64.apk
+            ${{ env.OUT_APK }}
             SHA256SUMS.txt
           generate_release_notes: true

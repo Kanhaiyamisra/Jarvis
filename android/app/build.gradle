@@ -90,22 +90,22 @@ android {
         applicationId "io.github.kanhaiyamisra.jarvis"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 200
-        versionName "2.0.0"
+        versionCode 201
+        versionName "2.0.1"
         ndk {
             abiFilters "arm64-v8a"
         }
     }
     androidResources {
-        // Prevent aapt2 from decompressing or stripping .gz from pi-agent.tar.gz.
-        noCompress += ["gz", "tar"]
+        // Store pi-agent.tgz.bin verbatim (aapt2 strips .gz from *.tar.gz).
+        noCompress += ["bin", "gz", "tar"]
     }
     packagingOptions {
         jniLibs {
             // Required so libnode.so, libbusybox.so, libgit.so, and librg.so are extracted
             // into nativeLibraryDir and can be execve()'d directly under Android 10-16 W^X.
+            // Note: Termux's libc++ is isolated as libnodecxx.so so RN/llama.rn keep pure NDK r27.3 libc++_shared.so.
             useLegacyPackaging = true
-            pickFirsts += ["**/libc++_shared.so"]
         }
     }
     externalNativeBuild {

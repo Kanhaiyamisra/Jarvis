@@ -2,8 +2,10 @@ import * as React from 'react';
 import {
   Appearance,
   Dimensions,
+  ScrollView,
   StatusBar,
   StyleSheet,
+  Text as RNText,
   View,
 } from 'react-native';
 
@@ -336,14 +338,55 @@ const HydrationHold = () => (
 // mounts), so AppWithMigrationWrapper — which sits above App and has no
 // theme dependency — is the chosen host. While unhydrated it renders the
 // neutral background-only hold above.
+class JarvisErrorBoundary extends React.Component<
+  {children: React.ReactNode},
+  {error: Error | null}
+> {
+  state: {error: Error | null} = {error: null};
+
+  static getDerivedStateFromError(error: Error) {
+    return {error};
+  }
+
+  render() {
+    if (!this.state.error) {
+      return this.props.children;
+    }
+    return (
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: '#0B1220',
+          paddingTop: 64,
+          paddingHorizontal: 20,
+          paddingBottom: 24,
+        }}>
+        <RNText style={{color: '#F8FAFC', fontSize: 18, fontWeight: '700'}}>
+          Jarvis startup error
+        </RNText>
+        <RNText style={{color: '#94A3B8', fontSize: 13, marginTop: 8}}>
+          {this.state.error.message}
+        </RNText>
+        <ScrollView style={{marginTop: 16, backgroundColor: '#111827', padding: 12}}>
+          <RNText selectable style={{color: '#E2E8F0', fontSize: 11}}>
+            {this.state.error.stack || String(this.state.error)}
+          </RNText>
+        </ScrollView>
+      </View>
+    );
+  }
+}
+
 const AppWithMigrationWrapper = observer(() => {
   if (!isHydrated(uiStore)) {
     return <HydrationHold />;
   }
   return (
-    <AppWithMigration>
-      <App />
-    </AppWithMigration>
+    <JarvisErrorBoundary>
+      <AppWithMigration>
+        <App />
+      </AppWithMigration>
+    </JarvisErrorBoundary>
   );
 });
 

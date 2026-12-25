@@ -77,6 +77,12 @@
         </intent-filter>
       </activity>
 
+        <activity
+            android:name="com.pocketpal.crash.JarvisCrashActivity"
+            android:exported="false"
+            android:process=":crash"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+
         <!-- Default Digital Assistant (ROLE_ASSISTANT) — zero Sherpa-ONNX KWS -->
         <service
             android:name="com.pocketpal.assistant.JarvisVoiceInteractionService"
